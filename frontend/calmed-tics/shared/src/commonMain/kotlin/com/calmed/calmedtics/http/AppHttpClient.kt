@@ -2,7 +2,7 @@ package com.calmed.calmedtics.http
 
 import com.calmed.calmedtics.model.dto.TokenDto
 import com.calmed.calmedtics.model.dto.request.RefreshDto
-import com.calmed.calmedtics.store.ITokenDataStore
+import com.calmed.calmedtics.store.ITokenStore
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.engine.HttpClientEngineFactory
@@ -29,7 +29,7 @@ import kotlinx.serialization.json.Json
 
 private class RefreshTokenConfig {
 	var tokenProvider: () -> String? = { null }
-	var refresh: suspend () -> String? = { null }
+	var refresh: suspend (staleAccessToken: String?) -> String? = { null }
 }
 
 private val RefreshTokenPlugin = createClientPlugin("RefreshTokenPlugin", ::RefreshTokenConfig) {
@@ -45,7 +45,7 @@ private val RefreshTokenPlugin = createClientPlugin("RefreshTokenPlugin", ::Refr
 		var call = proceed(request)
 
 		if (hadToken && call.response.status == HttpStatusCode.Unauthorized) {
-			val newToken = pluginConfig.refresh()
+			val newToken = pluginConfig.refresh(token)
 			if (!newToken.isNullOrBlank()) {
 				val retry = HttpRequestBuilder().takeFrom(request)
 				retry.headers.remove(HttpHeaders.Authorization)
@@ -60,7 +60,7 @@ private val RefreshTokenPlugin = createClientPlugin("RefreshTokenPlugin", ::Refr
 class AppHttpClient(
 	val baseUrl: String,
 	val platformEngine: HttpClientEngineFactory<*>,
-	private val tokenStore: ITokenDataStore,
+	private val tokenStore: ITokenStore,
 	enableLogging: Boolean = false
 ) {
 
@@ -82,24 +82,39 @@ class AppHttpClient(
 		expectSuccess = false
 	}
 
-	private suspend fun refreshToken(): String? = refreshMutex.withLock {
-		val current = tokenStore.getToken() ?: return@withLock null
-		val refresh = current.refresh
-		if (refresh.isNullOrBlank()) return@withLock null
+	suspend fun refreshTokens(staleAccessToken: String? = null): TokenDto? =
+		refreshMutex.withLock {
+			val current = tokenStore.getToken() ?: return@withLock null
+			if (staleAccessToken != null &&
+				!current.access.isNullOrBlank() &&
+				current.access != staleAccessToken
+			) {
+				return@withLock current
+			}
 
-		val response = refreshClient.post("$baseUrl/auth/refresh") {
-			contentType(ContentType.Application.Json)
-			setBody(RefreshDto(refresh = refresh))
-		}
-		if (response.status != HttpStatusCode.OK) {
-			tokenStore.clear()
-			return@withLock null
-		}
+			val refresh = current.refresh?.takeIf { it.isNotBlank() }
+				?: return@withLock null
 
-		val token: TokenDto = response.body()
-		tokenStore.setToken(token)
-		token.access
-	}
+			runCatching {
+				val response = refreshClient.post("$baseUrl/auth/refresh") {
+					contentType(ContentType.Application.Json)
+					setBody(RefreshDto(refresh = refresh))
+				}
+				if (response.status == HttpStatusCode.Unauthorized ||
+					response.status == HttpStatusCode.Forbidden
+				) {
+					tokenStore.clear()
+					return@runCatching null
+				}
+				if (response.status != HttpStatusCode.OK) {
+					return@runCatching null
+				}
+
+				val token: TokenDto = response.body()
+				tokenStore.setToken(token)
+				token
+			}.getOrNull()
+		}
 
 	val client: HttpClient = HttpClient(platformEngine) {
 		install(ContentNegotiation) { json(json) }
@@ -107,6 +122,7 @@ class AppHttpClient(
 		if (enableLogging) {
 			install(Logging) {
 				level = LogLevel.HEADERS
+				sanitizeHeader(HttpHeaders.Authorization) { true }
 			}
 		}
 
@@ -126,8 +142,10 @@ class AppHttpClient(
 		}
 
 		install(RefreshTokenPlugin) {
-			tokenProvider = { tokenStore.tokenDto.value?.access }
-			refresh = { refreshToken() }
+			tokenProvider = { tokenStore.token.value?.access }
+			refresh = { staleAccessToken ->
+				refreshTokens(staleAccessToken = staleAccessToken)?.access
+			}
 		}
 	}
 }

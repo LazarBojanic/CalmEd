@@ -53,8 +53,18 @@ import org.apache.commons.mail.HtmlEmail
 import org.apache.commons.validator.routines.EmailValidator
 import org.slf4j.LoggerFactory
 import java.security.MessageDigest
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+
+private val REFRESH_ROTATION_GRACE: Duration = Duration.ofSeconds(60)
+
+private fun RefreshToken.isWithinRotationGrace(now: Instant = Instant.now()): Boolean {
+	val revoked = revokedAt ?: return false
+	if (replacedBy == null) return false
+	if (expiresAt.isBefore(now)) return false
+	return !revoked.plus(REFRESH_ROTATION_GRACE).isBefore(now)
+}
 
 class AuthService(private val userService: IUserService,
 				  private val authCredentialService: IAuthCredentialService,
@@ -751,72 +761,76 @@ class AuthService(private val userService: IUserService,
 					when (storedTokenResult) {
 						is AppResult.Success -> {
 							val storedToken = storedTokenResult.data.toRaw()
+							val incomingHashResult = hashTextSHA512(dto.refresh)
+							when (incomingHashResult) {
+								is AppResult.Success -> {
+									if (incomingHashResult.data != storedToken.tokenHash) {
+										return@withResultTransaction AppResult.Failure(
+											HttpStatusCode.Unauthorized,
+											"Token hash mismatch."
+										)
+									}
 
-							if (storedToken.isActive()) {
-								val incomingHashResult = hashTextSHA512(dto.refresh)
-								when (incomingHashResult) {
-									is AppResult.Success -> {
-										if (incomingHashResult.data == storedToken.tokenHash) {
-											val newTokenPairResult = createTokenPair(userUuid, email)
-											when (newTokenPairResult) {
+									val isActive = storedToken.isActive()
+									val isGraceReuse = !isActive && storedToken.isWithinRotationGrace()
+									if (!isActive && !isGraceReuse) {
+										throw InactiveRefreshTokenException(userUuid)
+									}
+
+									val previousChildId = storedToken.replacedBy
+									val newTokenPairResult = createTokenPair(userUuid, email)
+									when (newTokenPairResult) {
+										is AppResult.Success -> {
+											val newDecodedToken = try {
+												refreshVerifier().verify(newTokenPairResult.data.refresh)
+											}
+											catch (e: JWTVerificationException) {
+												return@withResultTransaction AppResult.Failure(
+													HttpStatusCode.Unauthorized,
+													"Failed to decode new refresh token"
+												)
+											}
+											val newTokenId = UUID.fromString(newDecodedToken.id)
+											if (isGraceReuse && previousChildId != null &&
+												previousChildId != newTokenId
+											) {
+												refreshTokenService.revokeById(previousChildId, newTokenId)
+											}
+											val revokedToken = storedToken.copy(
+												replacedBy = newTokenId,
+												revokedAt = Instant.now(),
+												updatedAt = Instant.now()
+											)
+											val updateResult = refreshTokenService.update(revokedToken)
+											when (updateResult) {
 												is AppResult.Success -> {
-													val newDecodedToken = try {
-														refreshVerifier().verify(newTokenPairResult.data.refresh)
-													}
-													catch (e: JWTVerificationException) {
-														return@withResultTransaction AppResult.Failure(
-															HttpStatusCode.Unauthorized,
-															"Failed to decode new refresh token"
-														)
-													}
-													val newTokenId = UUID.fromString(newDecodedToken.id)
-													val revokedToken = storedToken.copy(
-														replacedBy = newTokenId,
-														revokedAt = Instant.now(),
-														updatedAt = Instant.now()
-													)
-													val updateResult = refreshTokenService.update(revokedToken)
-													when (updateResult) {
-														is AppResult.Success -> {
-															return@withResultTransaction newTokenPairResult
-														}
-
-														is AppResult.Failure -> {
-															return@withResultTransaction AppResult.Failure(
-																HttpStatusCode.NotFound,
-																"Failed to revoke old refresh token."
-															)
-														}
-													}
+													return@withResultTransaction newTokenPairResult
 												}
 
 												is AppResult.Failure -> {
 													return@withResultTransaction AppResult.Failure(
-														newTokenPairResult.httpStatusCode,
-														"Failed to create new tokens. ${newTokenPairResult.message}"
+														HttpStatusCode.NotFound,
+														"Failed to revoke old refresh token."
 													)
 												}
 											}
-
 										}
-										else {
+
+										is AppResult.Failure -> {
 											return@withResultTransaction AppResult.Failure(
-												HttpStatusCode.Unauthorized, "Token hash mismatch."
+												newTokenPairResult.httpStatusCode,
+												"Failed to create new tokens. ${newTokenPairResult.message}"
 											)
 										}
 									}
-
-									is AppResult.Failure -> {
-										return@withResultTransaction AppResult.Failure(
-											incomingHashResult.httpStatusCode,
-											"Failed to hash incoming token. ${incomingHashResult.message}"
-										)
-									}
 								}
 
-							}
-							else {
-								throw InactiveRefreshTokenException(userUuid)
+								is AppResult.Failure -> {
+									return@withResultTransaction AppResult.Failure(
+										incomingHashResult.httpStatusCode,
+										"Failed to hash incoming token. ${incomingHashResult.message}"
+									)
+								}
 							}
 						}
 

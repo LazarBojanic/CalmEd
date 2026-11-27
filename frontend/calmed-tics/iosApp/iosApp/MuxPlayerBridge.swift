@@ -53,7 +53,10 @@ final class MuxPlayerViewController: UIViewController {
     private var index: Int = 0
     private weak var listener: IosVideoPlayerListener?
     private var endObserver: NSObjectProtocol?
+    private var failureObserver: NSObjectProtocol?
     private var timeControlObserver: NSKeyValueObservation?
+    private var itemStatusObserver: NSKeyValueObservation?
+    private var configurationGeneration = 0
 
     private lazy var previousButton: UIButton = makeOverlayButton(
         systemName: "backward.end.fill",
@@ -116,7 +119,9 @@ final class MuxPlayerViewController: UIViewController {
     }
 
     func teardown() {
+        configurationGeneration += 1
         removeEndObserver()
+        removeFailureObservers()
         timeControlObserver?.invalidate()
         timeControlObserver = nil
         playerViewController.player?.pause()
@@ -147,47 +152,57 @@ final class MuxPlayerViewController: UIViewController {
     private func configureCurrentItem(muted: Bool, resumeTime: CMTime? = nil) {
         guard items.indices.contains(index) else { return }
         let item = items[index]
+        let requestedIndex = index
+        configurationGeneration += 1
+        let generation = configurationGeneration
 
         removeEndObserver()
+        removeFailureObservers()
+        timeControlObserver?.invalidate()
+        timeControlObserver = nil
+        playerViewController.player?.pause()
 
-        playerViewController.prepare(
-            playbackID: item.playbackId,
-            playbackOptions: playbackOptions(for: item)
-        )
-
-        playerViewController.player?.isMuted = muted
-        playerViewController.player?.play()
-
-        if let resumeTime, resumeTime.isNumeric, resumeTime.seconds > 0 {
-            playerViewController.player?.seek(to: resumeTime)
-        }
-
-        observeEnd()
-        observeTimeControlStatus()
-        updateOverlayControls()
-        preferOfflineIfAvailable(item: item, muted: muted)
-    }
-
-    private func preferOfflineIfAvailable(item: VideoItem, muted: Bool) {
         Task { @MainActor in
-            guard
-                let downloaded = await MuxOfflineAccessManager.shared.findDownloadedAsset(
-                    playbackID: item.playbackId
-                ),
-                let asset = downloaded.avAssetIfPlayable()
-            else { return }
+            let downloaded = await MuxOfflineAccessManager.shared.findDownloadedAsset(
+                playbackID: item.playbackId
+            )
+            let localAsset = downloaded?.avAssetIfPlayable()
 
-            guard items.indices.contains(index), items[index].playbackId == item.playbackId else {
+            guard generation == self.configurationGeneration,
+                  requestedIndex == self.index,
+                  self.items.indices.contains(requestedIndex),
+                  self.items[requestedIndex].playbackId == item.playbackId else {
                 return
             }
 
-            playerViewController.player?.replaceCurrentItem(
-                with: AVPlayerItem(asset: asset)
-            )
-            playerViewController.player?.isMuted = muted
-            playerViewController.player?.play()
-            observeEnd()
+            if let localAsset {
+                self.playerViewController.stopMonitoring()
+                let playerItem = AVPlayerItem(asset: localAsset)
+                if let player = self.playerViewController.player {
+                    player.replaceCurrentItem(with: playerItem)
+                } else {
+                    self.playerViewController.player = AVPlayer(playerItem: playerItem)
+                }
+            } else {
+                self.playerViewController.prepare(
+                    playbackID: item.playbackId,
+                    playbackOptions: self.playbackOptions(for: item)
+                )
+            }
+
+            self.playerViewController.player?.isMuted = muted
+            self.playerViewController.player?.play()
+
+            if let resumeTime, resumeTime.isNumeric, resumeTime.seconds > 0 {
+                self.playerViewController.player?.seek(to: resumeTime)
+            }
+
+            self.observeEnd()
+            self.observeTimeControlStatus()
+            self.observeFailure()
         }
+
+        updateOverlayControls()
     }
 
     private func observeEnd() {
@@ -208,6 +223,52 @@ final class MuxPlayerViewController: UIViewController {
             NotificationCenter.default.removeObserver(endObserver)
             self.endObserver = nil
         }
+    }
+
+    private func observeFailure() {
+        removeFailureObservers()
+        guard let current = playerViewController.player?.currentItem else { return }
+
+        itemStatusObserver = current.observe(\.status, options: [.new]) { [weak self] item, _ in
+            guard item.status == .failed else { return }
+            let error = item.error
+            Task { @MainActor in
+                self?.listener?.onPlaybackError(isNetworkError: Self.isNetworkError(error))
+            }
+        }
+
+        failureObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemFailedToPlayToEndTime,
+            object: current,
+            queue: .main
+        ) { [weak self] notification in
+            let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+            MainActor.assumeIsolated {
+                self?.listener?.onPlaybackError(isNetworkError: Self.isNetworkError(error))
+            }
+        }
+    }
+
+    private func removeFailureObservers() {
+        itemStatusObserver?.invalidate()
+        itemStatusObserver = nil
+        if let failureObserver {
+            NotificationCenter.default.removeObserver(failureObserver)
+            self.failureObserver = nil
+        }
+    }
+
+    private static func isNetworkError(_ error: Error?) -> Bool {
+        guard let error = error as NSError? else { return false }
+        guard error.domain == NSURLErrorDomain else { return false }
+        return [
+            NSURLErrorNotConnectedToInternet,
+            NSURLErrorNetworkConnectionLost,
+            NSURLErrorTimedOut,
+            NSURLErrorCannotFindHost,
+            NSURLErrorCannotConnectToHost,
+            NSURLErrorDNSLookupFailed,
+        ].contains(error.code)
     }
 
     private func observeTimeControlStatus() {

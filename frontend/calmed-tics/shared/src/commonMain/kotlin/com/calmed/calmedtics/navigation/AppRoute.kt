@@ -1,13 +1,14 @@
 package com.calmed.calmedtics.navigation
 
 import androidx.navigation3.runtime.NavKey
-import androidx.savedstate.serialization.SavedStateConfiguration
 import com.calmed.calmedtics.model.dto.response.ProgramExerciseDto
-import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.modules.SerializersModule
-import kotlinx.serialization.modules.polymorphic
-import kotlinx.serialization.modules.subclassesOfSealed
+
+@Serializable
+enum class OfflineReason {
+	NoInternet,
+	ServiceUnavailable,
+}
 
 @Serializable
 sealed interface AppRoute : NavKey {
@@ -49,17 +50,8 @@ sealed interface AppRoute : NavKey {
 	data object Payment : AppRoute
 
 	@Serializable
-	data object Offline : AppRoute
+	data class Offline(val reason: OfflineReason = OfflineReason.NoInternet) : AppRoute
 
 	@Serializable
 	data object HelpSupport : AppRoute
-}
-
-@OptIn(ExperimentalSerializationApi::class)
-val appRouteConfig = SavedStateConfiguration {
-	serializersModule = SerializersModule {
-		polymorphic(NavKey::class) {
-			subclassesOfSealed<AppRoute>()
-		}
-	}
 }

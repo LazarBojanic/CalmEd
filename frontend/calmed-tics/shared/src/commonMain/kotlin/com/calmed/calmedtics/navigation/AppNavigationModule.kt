@@ -5,22 +5,25 @@ package com.calmed.calmedtics.navigation
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import calmedtics.shared.generated.resources.Res
 import calmedtics.shared.generated.resources.loading
 import calmedtics.shared.generated.resources.no_internet_connection
+import calmedtics.shared.generated.resources.service_unavailable_error
 import calmedtics.shared.generated.resources.user_info_missing
 import com.calmed.calmedtics.auth.getGoogleIdToken
 import com.calmed.calmedtics.auth.launchAppleSignIn
-import com.calmed.calmedtics.http.IAppApi
 import com.calmed.calmedtics.logging.AppLog
 import com.calmed.calmedtics.logging.LogTags
 import com.calmed.calmedtics.model.dto.request.SupportMessageRequestDto
 import com.calmed.calmedtics.service.specification.IAuthService
 import com.calmed.calmedtics.settings.AppSettings
-import com.calmed.calmedtics.store.ITokenDataStore
+import com.calmed.calmedtics.store.ITokenStore
 import com.calmed.calmedtics.ui.component.ToastCenter
 import com.calmed.calmedtics.ui.component.ToastKind
 import com.calmed.calmedtics.ui.screen.AgeConfirmScreen
@@ -36,7 +39,8 @@ import com.calmed.calmedtics.ui.screen.RegisterScreen
 import com.calmed.calmedtics.ui.screen.SplashScreen
 import com.calmed.calmedtics.ui.screen.VideoScreen
 import com.calmed.calmedtics.ui.screen.WelcomeVideoScreen
-import com.calmed.calmedtics.util.isBackendReachable
+import com.calmed.calmedtics.util.ServiceAvailability
+import com.calmed.calmedtics.util.ServiceAvailabilityChecker
 import com.calmed.calmedtics.viewmodel.AuthViewModel
 import com.calmed.calmedtics.viewmodel.ExercisesViewModel
 import com.calmed.calmedtics.viewmodel.HomeViewModel
@@ -65,10 +69,11 @@ private suspend fun SessionViewModel.nextRouteOrNull(): AppRoute? =
 
 val appNavigationModule = module {
 	single { AppNavigator() }
+	single { OfflineReturnRoute() }
 
 	navigation<AppRoute.Splash> {
-		val appApi = get<IAppApi>()
-		val tokenStore = get<ITokenDataStore>()
+		val serviceChecker = get<ServiceAvailabilityChecker>()
+		val tokenStore = get<ITokenStore>()
 		val authService = get<IAuthService>()
 		val session = koinAppViewModel<SessionViewModel>()
 		val navigator = get<AppNavigator>()
@@ -76,10 +81,18 @@ val appNavigationModule = module {
 		SplashScreen()
 
 		LaunchedEffect(Unit) {
-			val online = isBackendReachable(appApi)
-			if (!online) {
-				navigator.resetTo(AppRoute.Offline)
-				return@LaunchedEffect
+			when (serviceChecker.check()) {
+				ServiceAvailability.NoInternet -> {
+					navigator.resetTo(AppRoute.Offline(OfflineReason.NoInternet))
+					return@LaunchedEffect
+				}
+
+				ServiceAvailability.BackendUnavailable -> {
+					navigator.resetTo(AppRoute.Offline(OfflineReason.ServiceUnavailable))
+					return@LaunchedEffect
+				}
+
+				ServiceAvailability.Online -> Unit
 			}
 
 			val currentToken = tokenStore.getToken()
@@ -88,9 +101,7 @@ val appNavigationModule = module {
 				return@LaunchedEffect
 			}
 
-			val access = currentToken.access
-			val refresh = currentToken.refresh
-			if (access.isNullOrBlank() || refresh.isNullOrBlank()) {
+			if (currentToken.refresh.isNullOrBlank()) {
 				navigator.resetTo(AppRoute.Login)
 				return@LaunchedEffect
 			}
@@ -107,6 +118,7 @@ val appNavigationModule = module {
 
 	navigation<AppRoute.Login> {
 		val navigator = get<AppNavigator>()
+		val offlineReturnRoute = get<OfflineReturnRoute>()
 		val session = koinAppViewModel<SessionViewModel>()
 		val authViewModel: AuthViewModel = koinViewModel()
 		val scope = rememberCoroutineScope()
@@ -114,7 +126,10 @@ val appNavigationModule = module {
 		LoginScreen(
 			onNavigateRegister = { navigator.goTo(AppRoute.Register) },
 			onNavigateForgotPassword = { navigator.goTo(AppRoute.ForgotPassword) },
-			onNavigateOffline = { navigator.resetTo(AppRoute.Offline) },
+			onNavigateOffline = {
+				offlineReturnRoute.clear()
+				navigator.resetTo(AppRoute.Offline(OfflineReason.NoInternet))
+			},
 			onLoginSuccess = {
 				scope.launch {
 					navigator.resetTo(session.nextRouteOrNull() ?: AppRoute.Login)
@@ -198,38 +213,77 @@ val appNavigationModule = module {
 		)
 	}
 
-	navigation<AppRoute.Offline> {
-		val appApi = get<IAppApi>()
-		val tokenStore = get<ITokenDataStore>()
+	navigation<AppRoute.Offline> { route ->
+		val serviceChecker = get<ServiceAvailabilityChecker>()
+		val tokenStore = get<ITokenStore>()
 		val authService = get<IAuthService>()
+		val offlineReturnRoute = get<OfflineReturnRoute>()
 		val session = koinAppViewModel<SessionViewModel>()
 		val navigator = get<AppNavigator>()
 		val scope = rememberCoroutineScope()
 		val noInternetMessage = stringResource(Res.string.no_internet_connection)
+		val serviceUnavailableMessage =
+			stringResource(Res.string.service_unavailable_error)
+		var reason by remember(route.reason) { mutableStateOf(route.reason) }
+		var checking by remember { mutableStateOf(false) }
 
 		OfflineModeScreen(
+			reason = reason,
+			checking = checking,
 			onTryOnline = {
-				scope.launch {
-					val online = isBackendReachable(appApi)
-					if (!online) {
-						ToastCenter.show(noInternetMessage, ToastKind.Error)
-						return@launch
-					}
+				if (!checking) {
+					checking = true
+					scope.launch {
+						try {
+							when (serviceChecker.check()) {
+								ServiceAvailability.NoInternet -> {
+									reason = OfflineReason.NoInternet
+									ToastCenter.show(noInternetMessage, ToastKind.Error)
+								}
 
-					val currentToken = tokenStore.getToken()
-					val access = currentToken?.access
-					val refresh = currentToken?.refresh
-					if (access.isNullOrBlank() || refresh.isNullOrBlank()) {
-						navigator.resetTo(AppRoute.Login)
-						return@launch
-					}
+								ServiceAvailability.BackendUnavailable -> {
+									reason = OfflineReason.ServiceUnavailable
+									ToastCenter.show(
+										serviceUnavailableMessage,
+										ToastKind.Error
+									)
+								}
 
-					if (!authService.tryRefresh()) {
-						navigator.resetTo(AppRoute.Login)
-						return@launch
-					}
+								ServiceAvailability.Online -> {
+									val currentToken = tokenStore.getToken()
+									if (currentToken?.refresh.isNullOrBlank()) {
+										offlineReturnRoute.clear()
+										navigator.resetTo(AppRoute.Login)
+										return@launch
+									}
 
-					navigator.resetTo(session.nextRouteOrNull() ?: AppRoute.Login)
+									if (!authService.tryRefresh()) {
+										offlineReturnRoute.clear()
+										navigator.resetTo(AppRoute.Login)
+										return@launch
+									}
+
+									val returnRoutes = offlineReturnRoute.consume()
+									if (returnRoutes != null) {
+										navigator.restore(returnRoutes)
+									} else {
+										val nextRoute = session.nextRouteOrNull()
+										if (nextRoute != null) {
+											navigator.resetTo(nextRoute)
+										} else {
+											reason = OfflineReason.ServiceUnavailable
+											ToastCenter.show(
+												serviceUnavailableMessage,
+												ToastKind.Error
+											)
+										}
+									}
+								}
+							}
+						} finally {
+							checking = false
+						}
+					}
 				}
 			},
 			onOpenDownload = { exercise ->
@@ -360,7 +414,10 @@ val appNavigationModule = module {
 			exercises = exercises,
 			startIndex = route.startIndex,
 			currentWeek = route.currentWeek,
-			onBack = { navigator.goBack() }
+			onBack = { navigator.goBack() },
+			onOpenOffline = {
+				navigator.resetTo(AppRoute.Offline(OfflineReason.NoInternet))
+			},
 		)
 	}
 
@@ -384,6 +441,7 @@ val appNavigationModule = module {
 
 	navigation<AppRoute.Main> {
 		val navigator = get<AppNavigator>()
+		val offlineReturnRoute = get<OfflineReturnRoute>()
 		val session = koinAppViewModel<SessionViewModel>()
 		val homeViewModel: HomeViewModel = koinViewModel()
 		val exercisesViewModel: ExercisesViewModel = koinViewModel()
@@ -393,10 +451,12 @@ val appNavigationModule = module {
 			homeViewModel = homeViewModel,
 			exercisesViewModel = exercisesViewModel,
 			onLogoutToLogin = {
+				offlineReturnRoute.clear()
 				session.resetRoutingFlags()
 				navigator.resetTo(AppRoute.Login)
 			},
 			onAccountDeleted = {
+				offlineReturnRoute.clear()
 				session.resetRoutingFlags()
 				navigator.resetTo(AppRoute.Login)
 			},

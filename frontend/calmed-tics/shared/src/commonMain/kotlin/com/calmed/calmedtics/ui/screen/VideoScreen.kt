@@ -34,6 +34,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -49,6 +50,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import calmedtics.shared.generated.resources.Res
 import calmedtics.shared.generated.resources.close
 import calmedtics.shared.generated.resources.exercise_counter
@@ -59,6 +62,9 @@ import calmedtics.shared.generated.resources.resolution
 import calmedtics.shared.generated.resources.turn_your_phone
 import calmedtics.shared.generated.resources.unmute
 import com.calmed.calmedtics.model.dto.response.ProgramExerciseDto
+import com.calmed.calmedtics.service.specification.IVideoDownloadManager
+import com.calmed.calmedtics.service.specification.VideoDownloadStatus
+import com.calmed.calmedtics.service.specification.stateFor
 import com.calmed.calmedtics.settings.AppSettings
 import com.calmed.calmedtics.theme.appBackgroundGradient
 import com.calmed.calmedtics.ui.component.AppToastHost
@@ -66,12 +72,16 @@ import com.calmed.calmedtics.ui.component.BackButton
 import com.calmed.calmedtics.ui.component.CastButton
 import com.calmed.calmedtics.ui.component.KeepScreenAwake
 import com.calmed.calmedtics.ui.component.PlatformBackHandler
+import com.calmed.calmedtics.ui.component.VideoErrorOverlay
 import com.calmed.calmedtics.ui.component.VideoItem
 import com.calmed.calmedtics.ui.component.VideoOverlayButton
+import com.calmed.calmedtics.ui.component.VideoPlaybackError
 import com.calmed.calmedtics.ui.component.VideoPlayer
 import com.calmed.calmedtics.ui.component.VideoPlayerDownloadButton
 import com.calmed.calmedtics.ui.component.video.PlayerOverlayControls
 import com.calmed.calmedtics.ui.component.rememberDeviceLandscape
+import com.calmed.calmedtics.util.ConnectivityMonitor
+import com.calmed.calmedtics.util.NetworkType
 import com.calmed.calmedtics.video.VideoQuality
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.painterResource
@@ -84,8 +94,14 @@ fun VideoScreen(
 	startIndex: Int = 0,
 	currentWeek: Int,
 	onBack: () -> Unit,
+	onOpenOffline: () -> Unit,
 ) {
 	val appSettings: AppSettings = koinInject()
+	val connectivityMonitor: ConnectivityMonitor = koinInject()
+	val downloadManager: IVideoDownloadManager = koinInject()
+	val network by connectivityMonitor.network.collectAsStateWithLifecycle(LocalLifecycleOwner.current)
+	val downloadStates by downloadManager.states
+		.collectAsStateWithLifecycle(LocalLifecycleOwner.current)
 	KeepScreenAwake(enabled = appSettings.isKeepScreenAwake())
 
 	val playable = remember(exercises, currentWeek) {
@@ -130,6 +146,8 @@ fun VideoScreen(
 	var isPlaying by remember { mutableStateOf(false) }
 	var controlsVisible by remember { mutableStateOf(true) }
 	var interactionNonce by remember { mutableStateOf(0) }
+	var playbackError by remember { mutableStateOf<VideoPlaybackError?>(null) }
+	var retryNonce by remember { mutableStateOf(0) }
 
 	fun revealControls() {
 		controlsVisible = true
@@ -162,6 +180,19 @@ fun VideoScreen(
 	}
 
 	val current = playable[currentIndex.coerceIn(0, playable.lastIndex)]
+	val offline = network == NetworkType.None
+	val currentDownloaded =
+		downloadStates.stateFor(current.playbackId).status == VideoDownloadStatus.Downloaded
+
+	LaunchedEffect(current.playbackId) {
+		playbackError = null
+	}
+
+	LaunchedEffect(current.playbackId, offline, currentDownloaded) {
+		if (offline && !currentDownloaded) {
+			playbackError = VideoPlaybackError.Network
+		}
+	}
 
 	BoxWithConstraints(
 		modifier = Modifier
@@ -193,32 +224,35 @@ fun VideoScreen(
 						.border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.20f), playerShape)
 				},
 			) {
-				VideoPlayer(
-					items = items,
-					startIndex = safeStartIndex,
-					quality = quality,
-					muted = muted,
-					isFullscreen = fullscreen,
-					isImmersive = expanded,
-					onFullscreenToggle = { forcedFullscreen = it },
-					modifier = Modifier.fillMaxSize(),
-					onIndexChanged = { index ->
-						if (index in playable.indices) {
-							currentIndex = index
-						}
-					},
-					onControlsVisibilityChanged = { visible ->
-						if (visible) {
-							revealControls()
-						} else if (isPlaying) {
-							controlsVisible = false
-						}
-					},
-					onIsPlayingChanged = { playing ->
-						isPlaying = playing
-						if (!playing) revealControls()
-					},
-				)
+				key(retryNonce) {
+					VideoPlayer(
+						items = items,
+						startIndex = currentIndex,
+						quality = quality,
+						muted = muted,
+						isFullscreen = fullscreen,
+						isImmersive = expanded,
+						onFullscreenToggle = { forcedFullscreen = it },
+						modifier = Modifier.fillMaxSize(),
+						onIndexChanged = { index ->
+							if (index in playable.indices) {
+								currentIndex = index
+							}
+						},
+						onControlsVisibilityChanged = { visible ->
+							if (visible) {
+								revealControls()
+							} else if (isPlaying) {
+								controlsVisible = false
+							}
+						},
+						onIsPlayingChanged = { playing ->
+							isPlaying = playing
+							if (!playing) revealControls()
+						},
+						onPlaybackError = { playbackError = it },
+					)
+				}
 
 				androidx.compose.animation.AnimatedVisibility(
 					visible = controlsVisible,
@@ -234,6 +268,17 @@ fun VideoScreen(
 						onToggleMute = { muted = !muted },
 						onShowQualityPicker = { showQualityPicker = true },
 						onInteraction = { revealControls() },
+					)
+				}
+
+				playbackError?.let {
+					VideoErrorOverlay(
+						offline = offline,
+						onRetry = {
+							playbackError = null
+							retryNonce++
+						},
+						onOpenOffline = onOpenOffline,
 					)
 				}
 			}

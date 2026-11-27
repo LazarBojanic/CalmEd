@@ -12,6 +12,7 @@ import com.calmed.calmedtics.repository.ProgressRepository
 import com.calmed.calmedtics.repository.SessionRepository
 import com.calmed.calmedtics.service.implementation.AuthService
 import com.calmed.calmedtics.service.specification.IAuthService
+import com.calmed.calmedtics.util.ServiceAvailabilityChecker
 import com.calmed.calmedtics.viewmodel.AuthViewModel
 import com.calmed.calmedtics.viewmodel.ExercisesViewModel
 import com.calmed.calmedtics.viewmodel.HomeViewModel
@@ -34,7 +35,8 @@ fun commonModule(baseUrl: String, development: Boolean) = module {
     single { DownloadedVideosRepository(get(), get()) }
     single { ProgressRepository(get(), get(), get()) }
     single { SessionRepository(get(), get(), get(), get(), get(), get()) }
-    single<IAuthService> { AuthService(get(), get()) }
+    single<IAuthService> { AuthService(get(), get(), get()) }
+    single { ServiceAvailabilityChecker(get(), get()) }
     viewModel { AuthViewModel(get()) }
     viewModel { SessionViewModel(get(), get(), get()) }
     viewModel { HomeViewModel(get(), get()) }

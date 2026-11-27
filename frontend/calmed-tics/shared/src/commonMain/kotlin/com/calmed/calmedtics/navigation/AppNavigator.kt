@@ -23,6 +23,13 @@ class AppNavigator {
 		stack.add(route)
 	}
 
+	fun restore(routes: List<NavKey>) {
+		if (routes.isEmpty()) return
+		val stack = requireBackStack()
+		stack.clear()
+		stack.addAll(routes)
+	}
+
 	fun goBack() {
 		val stack = requireBackStack()
 		if (stack.size > 1) stack.removeLastOrNull()

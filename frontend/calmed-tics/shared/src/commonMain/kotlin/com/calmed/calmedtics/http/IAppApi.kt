@@ -5,7 +5,6 @@ import com.calmed.calmedtics.model.dto.request.AppleLoginDto
 import com.calmed.calmedtics.model.dto.request.ForgotPasswordDto
 import com.calmed.calmedtics.model.dto.request.GoogleLoginDto
 import com.calmed.calmedtics.model.dto.request.LoginUserDto
-import com.calmed.calmedtics.model.dto.request.RefreshDto
 import com.calmed.calmedtics.model.dto.request.RegisterUserDto
 import com.calmed.calmedtics.model.dto.request.SetIsOnboardedDto
 import com.calmed.calmedtics.model.dto.request.SetConfirmOverEighteenDto
@@ -27,11 +26,10 @@ import com.calmed.calmedtics.model.dto.response.UserInfoTicsDto
 interface IAppApi {
     suspend fun register(dto: RegisterUserDto): Boolean
     suspend fun login(dto: LoginUserDto): TokenDto?
-    suspend fun refresh(dto: RefreshDto): TokenDto?
     suspend fun forgotPassword(dto: ForgotPasswordDto): MessageDto?
     suspend fun logout(): MessageDto?
     suspend fun loginWithGoogle(dto: GoogleLoginDto): TokenDto?
-    suspend fun ping(): String
+    suspend fun ping(): Boolean
 
     suspend fun getUser(id: String): UserDto?
     suspend fun uploadProfileImage(

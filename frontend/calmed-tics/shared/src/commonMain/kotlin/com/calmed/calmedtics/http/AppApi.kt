@@ -5,7 +5,6 @@ import com.calmed.calmedtics.model.dto.request.AppleLoginDto
 import com.calmed.calmedtics.model.dto.request.ForgotPasswordDto
 import com.calmed.calmedtics.model.dto.request.GoogleLoginDto
 import com.calmed.calmedtics.model.dto.request.LoginUserDto
-import com.calmed.calmedtics.model.dto.request.RefreshDto
 import com.calmed.calmedtics.model.dto.request.RegisterUserDto
 import com.calmed.calmedtics.model.dto.request.SetIsOnboardedDto
 import com.calmed.calmedtics.model.dto.request.SetConfirmOverEighteenDto
@@ -31,7 +30,6 @@ import io.ktor.client.request.post
 import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
-import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.client.request.forms.MultiPartFormDataContent
 import io.ktor.client.request.forms.formData
@@ -78,14 +76,6 @@ class AppApi(private val appHttpClient: AppHttpClient) : IAppApi {
 			null
 		}
 	}
-	override suspend fun refresh(dto: RefreshDto): TokenDto? {
-		val resp: HttpResponse = client.post("/auth/refresh") { setBody(dto) }
-		return when (resp.status) {
-			HttpStatusCode.OK -> resp.body<TokenDto>()
-			else -> null
-		}
-	}
-
 	override suspend fun forgotPassword(dto: ForgotPasswordDto): MessageDto? {
 		val resp: HttpResponse = client.post("/auth/forgot-password") { setBody(dto) }
 		return when (resp.status) {
@@ -110,9 +100,9 @@ class AppApi(private val appHttpClient: AppHttpClient) : IAppApi {
 		}
 	}
 
-	override suspend fun ping(): String {
+	override suspend fun ping(): Boolean {
 		val resp = client.get("/ping")
-		return resp.bodyAsText()
+		return resp.status == HttpStatusCode.OK
 	}
 
 	override suspend fun getUser(id: String): UserDto? {

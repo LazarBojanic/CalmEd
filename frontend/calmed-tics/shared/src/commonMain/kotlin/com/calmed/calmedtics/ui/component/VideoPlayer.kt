@@ -18,6 +18,11 @@ data class VideoItem(
 	}
 }
 
+enum class VideoPlaybackError {
+	Network,
+	Unknown,
+}
+
 @Composable
 expect fun VideoPlayer(
 	items: List<VideoItem>,
@@ -33,4 +38,5 @@ expect fun VideoPlayer(
 	onIndexChanged: (Int) -> Unit = {},
 	onControlsVisibilityChanged: (Boolean) -> Unit = {},
 	onIsPlayingChanged: (Boolean) -> Unit = {},
+	onPlaybackError: (VideoPlaybackError) -> Unit = {},
 )

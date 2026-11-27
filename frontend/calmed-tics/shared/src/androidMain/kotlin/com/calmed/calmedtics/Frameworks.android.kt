@@ -15,10 +15,13 @@ import com.calmed.calmedtics.reminders.AndroidReminderManager
 import com.calmed.calmedtics.reminders.ReminderManager
 import com.calmed.calmedtics.service.specification.IVideoDownloadManager
 import com.calmed.calmedtics.settings.AppSettings
-import com.calmed.calmedtics.store.ITokenDataStore
-import com.calmed.calmedtics.store.TokenDataStore
-import com.calmed.calmedtics.store.provideTokenDataStore
+import com.calmed.calmedtics.store.AndroidRefreshTokenStorage
+import com.calmed.calmedtics.store.ITokenStore
+import com.calmed.calmedtics.store.RefreshTokenStorage
+import com.calmed.calmedtics.store.TokenStore
+import com.calmed.calmedtics.util.AndroidConnectivityMonitor
 import com.calmed.calmedtics.util.AndroidImagePicker
+import com.calmed.calmedtics.util.ConnectivityMonitor
 import com.calmed.calmedtics.util.ImagePickerProvider
 import com.calmed.calmedtics.video.download.MuxVideoDownloadManager
 import com.russhwolf.settings.Settings
@@ -32,9 +35,10 @@ actual fun platformEngine(): HttpClientEngineFactory<*> = OkHttp
 fun androidModule(appContext: Context) = module {
     single<Context> { appContext }
     single<Settings> { provideSettings(appContext) }
+    single<ConnectivityMonitor> { AndroidConnectivityMonitor(appContext) }
 
-    single { provideTokenDataStore(appContext) }
-    single<ITokenDataStore> { TokenDataStore(get()) }
+    single<RefreshTokenStorage> { AndroidRefreshTokenStorage(appContext) }
+    single<ITokenStore> { TokenStore(get()) }
 
     single<AppDatabase> { getAppDatabase(getDatabaseBuilder(appContext)) }
     single { get<AppDatabase>().getUserDao() }

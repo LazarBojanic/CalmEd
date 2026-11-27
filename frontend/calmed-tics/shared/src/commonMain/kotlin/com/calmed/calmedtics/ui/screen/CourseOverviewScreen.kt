@@ -39,9 +39,15 @@ import calmedtics.shared.generated.resources.error_video_failed
 import calmedtics.shared.generated.resources.error_video_no_source
 import calmedtics.shared.generated.resources.loading_video
 import calmedtics.shared.generated.resources.skip
+import com.calmed.calmedtics.ui.component.VideoErrorOverlay
 import com.calmed.calmedtics.ui.component.VideoPlayer
 import com.calmed.calmedtics.ui.component.VideoItem
+import com.calmed.calmedtics.ui.component.VideoPlaybackError
+import com.calmed.calmedtics.util.ConnectivityMonitor
+import com.calmed.calmedtics.util.NetworkType
 import com.calmed.calmedtics.video.VideoQuality
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.calmed.calmedtics.model.dto.response.ProgramExerciseDto
 import com.calmed.calmedtics.settings.AppSettings
 import org.jetbrains.compose.resources.stringResource
@@ -59,11 +65,16 @@ fun CourseOverviewScreen(
 ) {
     val appApi: IAppApi = koinInject()
     val appSettings: AppSettings = koinInject()
+    val connectivityMonitor: ConnectivityMonitor = koinInject()
+    val network by connectivityMonitor.network.collectAsStateWithLifecycle(LocalLifecycleOwner.current)
 
     var dontShowAgain by remember { mutableStateOf(false) }
     var video by remember { mutableStateOf<ProgramExerciseDto?>(null) }
     var title by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var playbackError by remember { mutableStateOf<VideoPlaybackError?>(null) }
+    var retryNonce by remember { mutableStateOf(0) }
+    val offline = network == NetworkType.None
 
     val errorNoSource = stringResource(Res.string.error_video_no_source)
     val errorFailed = stringResource(Res.string.error_video_failed)
@@ -116,22 +127,35 @@ fun CourseOverviewScreen(
                     val loaded = video
 
                     if (loaded != null && loaded.playbackId.isNotBlank()) {
-                        VideoPlayer(
-                            items = listOf(
-                                VideoItem(
-                                    playbackId = loaded.playbackId,
-                                    token480 = loaded.tokenFor(VideoQuality.R480),
-                                    token720 = loaded.tokenFor(VideoQuality.R720),
-                                    token1080 = loaded.tokenFor(VideoQuality.R1080),
-                                    title = loaded.title,
-                                )
-                            ),
-                            startIndex = 0,
-                            quality = appSettings.getPlaybackResolution(),
-                            autoPlay = false,
-                            allowFullscreen = false,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                        key(retryNonce) {
+                            VideoPlayer(
+                                items = listOf(
+                                    VideoItem(
+                                        playbackId = loaded.playbackId,
+                                        token480 = loaded.tokenFor(VideoQuality.R480),
+                                        token720 = loaded.tokenFor(VideoQuality.R720),
+                                        token1080 = loaded.tokenFor(VideoQuality.R1080),
+                                        title = loaded.title,
+                                    )
+                                ),
+                                startIndex = 0,
+                                quality = appSettings.getPlaybackResolution(),
+                                autoPlay = false,
+                                allowFullscreen = false,
+                                modifier = Modifier.fillMaxSize(),
+                                onPlaybackError = { playbackError = it },
+                            )
+                        }
+
+                        playbackError?.let {
+                            VideoErrorOverlay(
+                                offline = offline,
+                                onRetry = {
+                                    playbackError = null
+                                    retryNonce++
+                                },
+                            )
+                        }
                     } else {
                         Box(
                             modifier = Modifier.fillMaxSize(),

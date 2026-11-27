@@ -12,10 +12,13 @@ import com.calmed.calmedtics.reminders.ReminderManager
 import com.calmed.calmedtics.service.specification.IVideoDownloadManager
 import com.calmed.calmedtics.service.specification.IosVideoDownloadManager
 import com.calmed.calmedtics.settings.AppSettings
-import com.calmed.calmedtics.store.ITokenDataStore
-import com.calmed.calmedtics.store.TokenDataStore
-import com.calmed.calmedtics.store.provideTokenDataStore
+import com.calmed.calmedtics.store.ITokenStore
+import com.calmed.calmedtics.store.KeychainRefreshTokenStorage
+import com.calmed.calmedtics.store.RefreshTokenStorage
+import com.calmed.calmedtics.store.TokenStore
+import com.calmed.calmedtics.util.ConnectivityMonitor
 import com.calmed.calmedtics.util.ImagePickerProvider
+import com.calmed.calmedtics.util.IosConnectivityMonitor
 import com.calmed.calmedtics.util.IosImagePicker
 import com.russhwolf.settings.Settings
 import io.ktor.client.engine.HttpClientEngineFactory
@@ -26,9 +29,10 @@ actual fun platformEngine(): HttpClientEngineFactory<*> = Darwin
 
 fun iosModule() = module {
     single<Settings> { provideSettings() }
+    single<ConnectivityMonitor> { IosConnectivityMonitor() }
 
-    single { provideTokenDataStore() }
-    single<ITokenDataStore> { TokenDataStore(get()) }
+    single<RefreshTokenStorage> { KeychainRefreshTokenStorage() }
+    single<ITokenStore> { TokenStore(get()) }
 
     single<AppDatabase> { getAppDatabase(getDatabaseBuilder()) }
     single { get<AppDatabase>().getUserDao() }

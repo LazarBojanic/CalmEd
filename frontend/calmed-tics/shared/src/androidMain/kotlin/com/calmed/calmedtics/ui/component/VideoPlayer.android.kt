@@ -26,6 +26,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
@@ -34,7 +35,6 @@ import com.calmed.calmedtics.cast.CastLocalState
 import com.calmed.calmedtics.logging.isDevelopment
 import com.calmed.calmedtics.service.specification.IVideoDownloadManager
 import com.calmed.calmedtics.service.specification.VideoDownloadStatus
-import com.calmed.calmedtics.service.specification.stateFor
 import com.calmed.calmedtics.video.VideoQuality
 import com.mux.player.MuxPlayer
 import com.mux.player.media.MediaItems
@@ -57,16 +57,20 @@ actual fun VideoPlayer(
 	onIndexChanged: (Int) -> Unit,
 	onControlsVisibilityChanged: (Boolean) -> Unit,
 	onIsPlayingChanged: (Boolean) -> Unit,
+	onPlaybackError: (VideoPlaybackError) -> Unit,
 ) {
 	val context = LocalContext.current
 	val activity = LocalActivity.current
 	val downloadManager: IVideoDownloadManager = koinInject()
 	val castController: AndroidCastController = koinInject()
 	val isCasting by castController.isCasting.collectAsStateWithLifecycle(LocalLifecycleOwner.current)
+	val downloadStates by
+		downloadManager.states.collectAsStateWithLifecycle(LocalLifecycleOwner.current)
 	val currentOnIndexChanged by rememberUpdatedState(onIndexChanged)
 	val currentOnFullscreenToggle by rememberUpdatedState(onFullscreenToggle)
 	val currentOnControlsVisibilityChanged by rememberUpdatedState(onControlsVisibilityChanged)
 	val currentOnIsPlayingChanged by rememberUpdatedState(onIsPlayingChanged)
+	val currentOnPlaybackError by rememberUpdatedState(onPlaybackError)
 	val latestStartIndex by rememberUpdatedState(startIndex)
 
 	val muxPlayer = remember {
@@ -144,13 +148,16 @@ actual fun VideoPlayer(
 		}
 	}
 
-	val mediaItems = remember(items, quality) {
-		items.map { item ->
-			val downloaded =
-				downloadManager.states.value.stateFor(item.playbackId).status ==
-					VideoDownloadStatus.Downloaded
+	val downloadedPlaybackIds = remember(downloadStates) {
+		downloadStates
+			.filterValues { it.status == VideoDownloadStatus.Downloaded }
+			.keys
+			.toSet()
+	}
 
-			if (downloaded) {
+	val mediaItems = remember(items, quality, downloadedPlaybackIds) {
+		items.map { item ->
+			if (item.playbackId in downloadedPlaybackIds) {
 				MediaItems.forMuxDownload(item.playbackId, item.title)
 			} else {
 				item.toMuxMediaItem(quality)
@@ -223,6 +230,17 @@ actual fun VideoPlayer(
 
 			override fun onIsPlayingChanged(isPlaying: Boolean) {
 				currentOnIsPlayingChanged(isPlaying)
+			}
+
+			override fun onPlayerError(error: PlaybackException) {
+				val isNetworkError = error.errorCode ==
+					PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+					error.errorCode ==
+					PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+					error.cause is java.io.IOException
+				currentOnPlaybackError(
+					if (isNetworkError) VideoPlaybackError.Network else VideoPlaybackError.Unknown
+				)
 			}
 		}
 		activePlayer.addListener(listener)

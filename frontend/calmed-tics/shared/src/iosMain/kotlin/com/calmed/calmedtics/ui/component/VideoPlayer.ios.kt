@@ -31,6 +31,7 @@ actual fun VideoPlayer(
 	onIndexChanged: (Int) -> Unit,
 	onControlsVisibilityChanged: (Boolean) -> Unit,
 	onIsPlayingChanged: (Boolean) -> Unit,
+	onPlaybackError: (VideoPlaybackError) -> Unit,
 ) {
 	val bridge = IosVideoPlayerRegistry.bridge
 	if (bridge == null || items.isEmpty()) {
@@ -41,6 +42,7 @@ actual fun VideoPlayer(
 	val currentOnIndexChanged by rememberUpdatedState(onIndexChanged)
 	val currentOnControlsVisibilityChanged by rememberUpdatedState(onControlsVisibilityChanged)
 	val currentOnIsPlayingChanged by rememberUpdatedState(onIsPlayingChanged)
+	val currentOnPlaybackError by rememberUpdatedState(onPlaybackError)
 	val listener = remember {
 		object : IosVideoPlayerListener {
 			override fun onIndexChanged(index: Int) {
@@ -53,6 +55,12 @@ actual fun VideoPlayer(
 
 			override fun onIsPlayingChanged(isPlaying: Boolean) {
 				currentOnIsPlayingChanged(isPlaying)
+			}
+
+			override fun onPlaybackError(isNetworkError: Boolean) {
+				currentOnPlaybackError(
+					if (isNetworkError) VideoPlaybackError.Network else VideoPlaybackError.Unknown
+				)
 			}
 		}
 	}

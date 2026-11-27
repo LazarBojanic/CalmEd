@@ -5,7 +5,7 @@ import com.calmed.calmedtics.model.dto.request.UserExerciseProgressUpdateDto
 import com.calmed.calmedtics.model.dto.response.UserExerciseProgressCompactDto
 import com.calmed.calmedtics.model.raw.ExerciseCompletionEntity
 import com.calmed.calmedtics.model.raw.ExerciseSession
-import com.calmed.calmedtics.store.ITokenDataStore
+import com.calmed.calmedtics.store.ITokenStore
 import com.calmed.calmedtics.util.currentTimeMillis
 import com.calmed.calmedtics.util.currentUserId
 import kotlinx.coroutines.CancellationException
@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.Flow
 class ProgressRepository(
 	private val api: IAppApi,
 	private val exerciseCompletionDao: IExerciseCompletionDao,
-	private val tokenStore: ITokenDataStore,
+	private val tokenStore: ITokenStore,
 ) {
 	val completions: Flow<List<ExerciseCompletionEntity>> =
 		exerciseCompletionDao.getAllCompletions()

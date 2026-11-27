@@ -32,8 +32,8 @@ import com.calmed.calmedtics.service.specification.IVideoDownloadManager
 import com.calmed.calmedtics.service.specification.VideoDownloadStatus
 import com.calmed.calmedtics.service.specification.stateFor
 import com.calmed.calmedtics.settings.AppSettings
+import com.calmed.calmedtics.util.ConnectivityMonitor
 import com.calmed.calmedtics.util.NetworkType
-import com.calmed.calmedtics.util.currentNetworkType
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 
@@ -44,6 +44,7 @@ fun VideoPlayerDownloadButton(
 ) {
 	val playbackId = exercise.playbackId
 	val appSettings: AppSettings = koinInject()
+	val connectivityMonitor: ConnectivityMonitor = koinInject()
 	val videoDownloadManager: IVideoDownloadManager = koinInject()
 	val states by
 		videoDownloadManager.states.collectAsStateWithLifecycle(LocalLifecycleOwner.current)
@@ -71,7 +72,7 @@ fun VideoPlayerDownloadButton(
 
 	fun tryDownload() {
 		if (appSettings.isDownloadWifiOnly()) {
-			val networkType = currentNetworkType()
+			val networkType = connectivityMonitor.network.value
 			if (networkType != NetworkType.Wifi && networkType != NetworkType.Ethernet) {
 				ToastCenter.show(wifiBlockedMessage, ToastKind.Error)
 				return

@@ -73,12 +73,19 @@ import com.calmed.calmedtics.service.specification.stateFor
 import com.calmed.calmedtics.theme.appBackgroundGradient
 import calmedtics.shared.generated.resources.try_online
 import calmedtics.shared.generated.resources.you_are_offline
+import calmedtics.shared.generated.resources.checking_connection
+import calmedtics.shared.generated.resources.retry
+import calmedtics.shared.generated.resources.service_unavailable_message
+import calmedtics.shared.generated.resources.service_unavailable_title
+import com.calmed.calmedtics.navigation.OfflineReason
 import com.calmed.calmedtics.ui.component.AppToastHost
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 
 @Composable
 fun OfflineModeScreen(
+	reason: OfflineReason,
+	checking: Boolean,
 	onTryOnline: () -> Unit,
 	onOpenDownload: (ProgramExerciseDto) -> Unit,
 ) {
@@ -94,6 +101,23 @@ fun OfflineModeScreen(
 		.collectAsStateWithLifecycle(LocalLifecycleOwner.current)
 
 	var pendingDelete by remember { mutableStateOf<ProgramExerciseDto?>(null) }
+
+	val isServiceUnavailable = reason == OfflineReason.ServiceUnavailable
+	val cardTitle = if (isServiceUnavailable) {
+		stringResource(Res.string.service_unavailable_title)
+	} else {
+		stringResource(Res.string.offline_label)
+	}
+	val cardDescription = if (isServiceUnavailable) {
+		stringResource(Res.string.service_unavailable_message)
+	} else {
+		stringResource(Res.string.offline_description)
+	}
+	val actionLabel = when {
+		checking -> stringResource(Res.string.checking_connection)
+		isServiceUnavailable -> stringResource(Res.string.retry)
+		else -> stringResource(Res.string.try_online)
+	}
 
 	LaunchedEffect(Unit) {
 		videoDownloadManager.refresh()
@@ -112,12 +136,14 @@ fun OfflineModeScreen(
 			),
 			verticalArrangement = Arrangement.spacedBy(18.dp),
 		) {
-			item {
-				Text(
-					text = stringResource(Res.string.you_are_offline),
-					fontSize = 15.sp,
-					color = MaterialTheme.colorScheme.onSurfaceVariant,
-				)
+			if (!isServiceUnavailable) {
+				item {
+					Text(
+						text = stringResource(Res.string.you_are_offline),
+						fontSize = 15.sp,
+						color = MaterialTheme.colorScheme.onSurfaceVariant,
+					)
+				}
 			}
 
 			item {
@@ -148,8 +174,12 @@ fun OfflineModeScreen(
 							contentAlignment = Alignment.Center,
 						) {
 							Icon(
-								imageVector = Icons.Default.CloudOff,
-								contentDescription = stringResource(Res.string.offline_label),
+								imageVector = if (isServiceUnavailable) {
+									Icons.Default.ErrorOutline
+								} else {
+									Icons.Default.CloudOff
+								},
+								contentDescription = cardTitle,
 								tint = MaterialTheme.colorScheme.primary,
 								modifier = Modifier.size(27.dp),
 							)
@@ -162,14 +192,14 @@ fun OfflineModeScreen(
 							verticalArrangement = Arrangement.spacedBy(2.dp),
 						) {
 							Text(
-								text = stringResource(Res.string.offline_label),
+								text = cardTitle,
 								fontSize = 17.sp,
 								fontWeight = FontWeight.Bold,
 								color = MaterialTheme.colorScheme.onSurface,
 							)
 
 							Text(
-								text = stringResource(Res.string.offline_description),
+								text = cardDescription,
 								fontSize = 13.sp,
 								color = MaterialTheme.colorScheme.onSurfaceVariant,
 							)
@@ -191,12 +221,12 @@ fun OfflineModeScreen(
 								)
 							)
 						)
-						.clickable { onTryOnline() }
+						.clickable(enabled = !checking) { onTryOnline() }
 						.padding(14.dp),
 					contentAlignment = Alignment.Center,
 				) {
 					Text(
-						text = stringResource(Res.string.try_online),
+						text = actionLabel,
 						fontSize = 15.sp,
 						fontWeight = FontWeight.Bold,
 						color = MaterialTheme.colorScheme.onPrimary,

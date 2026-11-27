@@ -65,7 +65,6 @@ kotlin{
 			implementation(libs.androidxLifecycleRuntimeCompose)
 			implementation(libs.jetbrainsNavigation3Ui)
 			implementation(libs.jetbrainsLifecycleViewmodelNavigation3)
-			implementation(libs.androidxDatastorePreferencesCore)
 
 			api(libs.koinCore)
 			api(libs.koinAnnotations)
@@ -93,8 +92,6 @@ kotlin{
 			implementation(libs.androidxActivityCompose)
 			implementation(libs.androidxCoreKtx)
 			implementation(libs.androidxAppcompat)
-			implementation(libs.androidxDatastore)
-			implementation(libs.androidxDatastorePreferences)
 			implementation(libs.androidxCredentials)
 			implementation(libs.androidxCredentialsPlayServicesAuth)
 			implementation(libs.googleAndroidLibrariesIdentityGoogleId)

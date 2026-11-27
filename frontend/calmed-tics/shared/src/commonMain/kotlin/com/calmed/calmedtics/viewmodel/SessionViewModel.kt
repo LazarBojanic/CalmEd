@@ -165,6 +165,11 @@ class SessionViewModel(
 		}
 	}
 
+	suspend fun invalidateSession() {
+		runCatching { repository.invalidateSession() }
+		resetRoutingFlags()
+	}
+
 	suspend fun deleteAccount(): Boolean {
 		resetRoutingFlags()
 		return runSession(

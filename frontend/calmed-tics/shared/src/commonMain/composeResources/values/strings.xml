@@ -30,6 +30,10 @@
     <string name="you_are_offline">You are offline</string>
     <string name="offline_description">Only videos already downloaded to this device are available.</string>
     <string name="try_online">Go Online</string>
+    <string name="service_unavailable_title">Service temporarily unavailable</string>
+    <string name="service_unavailable_message">Please try again.</string>
+    <string name="service_unavailable_error">Service temporarily unavailable. Please try again.</string>
+    <string name="checking_connection">Checking connection...</string>
     <string name="downloaded_videos">Downloaded Videos (%1$d)</string>
     <string name="no_downloads">No downloaded videos found on this device.</string>
     <string name="play_offline_video">Play offline video</string>
@@ -170,6 +174,7 @@
 
     <!-- Network & Download Toasts -->
     <string name="no_internet_connection">No internet connection. Please check your connection and try again.</string>
+    <string name="no_internet_short">No internet connection</string>
     <string name="download_wifi_only">Download only over Wi-Fi</string>
     <string name="download_wifi_only_description">When enabled, videos download only when connected to Wi-Fi.</string>
     <string name="download_wifi_only_blocked">Downloads are only available over Wi-Fi.</string>

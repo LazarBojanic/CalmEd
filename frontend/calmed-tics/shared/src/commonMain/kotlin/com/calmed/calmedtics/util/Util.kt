@@ -1,6 +1,6 @@
 package com.calmed.calmedtics.util
 
-import com.calmed.calmedtics.store.ITokenDataStore
+import com.calmed.calmedtics.store.ITokenStore
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -13,7 +13,7 @@ fun jwtDecode(token: String): JsonObject? {
 	return runCatching { Json.parseToJsonElement(decoded).jsonObject }.getOrNull()
 }
 
-suspend fun ITokenDataStore.currentUserId(): String? {
+suspend fun ITokenStore.currentUserId(): String? {
 	val access = getToken()?.access ?: return null
 	val payload = jwtDecode(access) ?: return null
 	return payload["sub"]?.jsonPrimitive?.content

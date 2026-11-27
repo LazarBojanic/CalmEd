@@ -1,6 +1,8 @@
 package com.calmed.calmedtics.repository
 
 import com.calmed.calmedtics.http.IAppApi
+import com.calmed.calmedtics.logging.AppLog
+import com.calmed.calmedtics.logging.LogTags
 import com.calmed.calmedtics.model.dto.request.SetConfirmOverEighteenDto
 import com.calmed.calmedtics.model.dto.request.SetIsOnboardedDto
 import com.calmed.calmedtics.model.dto.request.UserInfoTicsUpdateDto
@@ -10,7 +12,7 @@ import com.calmed.calmedtics.model.joined.UserJoined
 import com.calmed.calmedtics.model.toEntity
 import com.calmed.calmedtics.model.toJoined
 import com.calmed.calmedtics.service.specification.IAuthService
-import com.calmed.calmedtics.store.ITokenDataStore
+import com.calmed.calmedtics.store.ITokenStore
 import com.calmed.calmedtics.util.currentUserId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -32,12 +34,13 @@ class SessionException(val failure: SessionFailure) : Exception(failure.name)
 
 class SessionRepository(
 	private val api: IAppApi,
-	private val tokenStore: ITokenDataStore,
+	private val tokenStore: ITokenStore,
 	private val authService: IAuthService,
 	private val userDao: IUserDao,
 	private val userInfoDao: IUserInfoTicsDao,
 	private val exerciseCompletionDao: IExerciseCompletionDao,
 ) {
+	private val log = AppLog(LogTags.AUTH)
 	val user: Flow<UserJoined?> =
 		userDao.findFirst().map { it?.toJoined() }
 
@@ -157,8 +160,17 @@ class SessionRepository(
 			?: throw SessionException(SessionFailure.MissingUserId)
 		val deleted = api.deleteAccount(userId)
 		if (!deleted) throw SessionException(SessionFailure.DeleteAccountFailed)
-		clearLocal()
+		runCatching { clearLocal() }
+			.onFailure { log.error("Failed to clear local data after account deletion", it) }
 		authService.logout()
+	}
+
+	suspend fun invalidateSession() {
+		try {
+			clearLocal()
+		} finally {
+			tokenStore.clear()
+		}
 	}
 
 	private suspend fun clearLocal() {

@@ -35,6 +35,7 @@ interface IosVideoPlayerListener {
 	fun onIndexChanged(index: Int)
 	fun onControlsVisibilityChanged(visible: Boolean)
 	fun onIsPlayingChanged(isPlaying: Boolean)
+	fun onPlaybackError(isNetworkError: Boolean)
 }
 
 @OptIn(ExperimentalObjCName::class)

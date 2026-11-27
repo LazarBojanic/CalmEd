@@ -1,20 +1,21 @@
 package com.calmed.calmedtics.service.implementation
 
+import com.calmed.calmedtics.http.AppHttpClient
 import com.calmed.calmedtics.http.IAppApi
 import com.calmed.calmedtics.model.dto.TokenDto
 import com.calmed.calmedtics.model.dto.request.AppleLoginDto
 import com.calmed.calmedtics.model.dto.request.ForgotPasswordDto
 import com.calmed.calmedtics.model.dto.request.GoogleLoginDto
 import com.calmed.calmedtics.model.dto.request.LoginUserDto
-import com.calmed.calmedtics.model.dto.request.RefreshDto
 import com.calmed.calmedtics.model.dto.request.RegisterUserDto
 import com.calmed.calmedtics.model.dto.request.SupportMessageRequestDto
 import com.calmed.calmedtics.service.specification.IAuthService
-import com.calmed.calmedtics.store.ITokenDataStore
+import com.calmed.calmedtics.store.ITokenStore
 
 class AuthService(
     private val api: IAppApi,
-    private val tokenStore: ITokenDataStore
+    private val tokenStore: ITokenStore,
+    private val appHttpClient: AppHttpClient,
 ) : IAuthService {
 
     override suspend fun login(email: String, password: String): Boolean {
@@ -62,23 +63,11 @@ class AuthService(
     }
 
     override suspend fun tryRefresh(): Boolean {
-        return try {
-            val currentToken = tokenStore.getToken()
-            if (currentToken != null) {
-                val refresh = currentToken.refresh
-                if (refresh != null && refresh.isNotBlank()) {
-                    val refreshDto = RefreshDto(refresh = refresh)
-                    val newToken = api.refresh(refreshDto)
-                    storeTokenIfValid(newToken)
-                } else {
-                    false
-                }
-            } else {
-                false
-            }
-        } catch (_: Throwable) {
-            false
+        val staleAccessToken = tokenStore.getToken()?.access
+        repeat(2) {
+            if (appHttpClient.refreshTokens(staleAccessToken) != null) return true
         }
+        return false
     }
 
     private suspend fun storeTokenIfValid(token: TokenDto?): Boolean {

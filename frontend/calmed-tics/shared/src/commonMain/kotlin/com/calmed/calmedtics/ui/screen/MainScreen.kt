@@ -31,7 +31,7 @@ import calmedtics.shared.generated.resources.error_prefix
 import com.calmed.calmedtics.model.dto.response.ProgramExerciseDto
 import calmedtics.shared.generated.resources.retry
 import calmedtics.shared.generated.resources.session_load_failed
-import com.calmed.calmedtics.store.ITokenDataStore
+import com.calmed.calmedtics.store.ITokenStore
 import calmedtics.shared.generated.resources.tab_exercises
 import calmedtics.shared.generated.resources.tab_home
 import calmedtics.shared.generated.resources.tab_profile
@@ -60,8 +60,8 @@ fun MainScreen(
 ) {
 	val scope = rememberCoroutineScope()
 	val uriHandler = LocalUriHandler.current
-	val tokenStore: ITokenDataStore = koinInject()
-	val token by tokenStore.tokenDto.collectAsStateWithLifecycle(LocalLifecycleOwner.current)
+	val tokenStore: ITokenStore = koinInject()
+	val token by tokenStore.token.collectAsStateWithLifecycle(LocalLifecycleOwner.current)
 
 	val loading by sessionViewModel.loading.collectAsStateWithLifecycle(LocalLifecycleOwner.current)
 	val error by sessionViewModel.error.collectAsStateWithLifecycle(LocalLifecycleOwner.current)
@@ -76,6 +76,7 @@ fun MainScreen(
 	LaunchedEffect(token?.access) {
 		val access = token?.access
 		if (access.isNullOrBlank()) {
+			sessionViewModel.invalidateSession()
 			onLogoutToLogin()
 		} else {
 			val ymd = currentYmd()
