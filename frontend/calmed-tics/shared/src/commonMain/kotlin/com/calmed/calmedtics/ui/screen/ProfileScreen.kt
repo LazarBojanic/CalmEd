@@ -6,12 +6,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Help
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,9 +17,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import com.calmed.calmedtics.theme.appBackgroundGradient
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -34,7 +29,6 @@ import com.calmed.calmedtics.model.raw.TicFrequency
 import com.calmed.calmedtics.model.raw.TicType
 import com.calmed.calmedtics.ui.component.AppButton
 import com.calmed.calmedtics.ui.component.TextField
-import com.calmed.calmedtics.ui.component.Thumbnail
 import com.calmed.calmedtics.ui.component.TimeSlider
 import com.calmed.calmedtics.util.decodeImage
 import com.calmed.calmedtics.viewmodel.SessionViewModel
@@ -61,10 +55,8 @@ import calmedtics.shared.generated.resources.delete
 import calmedtics.shared.generated.resources.refund_policy
 import calmedtics.shared.generated.resources.selected_profile_photo
 import calmedtics.shared.generated.resources.choose_profile_photo
-import calmedtics.shared.generated.resources.profile_photo
 import calmedtics.shared.generated.resources.session_delete_account_failed
 import calmedtics.shared.generated.resources.condition_info
-import calmedtics.shared.generated.resources.default_user
 import calmedtics.shared.generated.resources.download_quality
 import calmedtics.shared.generated.resources.download_quality_description
 import calmedtics.shared.generated.resources.edit_condition_info
@@ -112,6 +104,10 @@ import com.calmed.calmedtics.ui.component.profile.ProfileHeader
 import com.calmed.calmedtics.ui.component.profile.ProfileRadioOptionRow
 import com.calmed.calmedtics.ui.component.profile.SettingsRow
 import com.calmed.calmedtics.video.VideoQuality
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import calmedtics.shared.generated.resources.notifications_disabled_warning
+import calmedtics.shared.generated.resources.open_notification_settings
 
 @Composable
 fun ProfileScreen(
@@ -131,6 +127,25 @@ fun ProfileScreen(
 	val scope = rememberCoroutineScope()
 
 	var remindersEnabled by remember { mutableStateOf(appSettings.isRemindersEnabled()) }
+	var notificationsEnabled by remember {
+		mutableStateOf(reminderManager.areNotificationsEnabled())
+	}
+
+	val lifecycleOwner = LocalLifecycleOwner.current
+
+	DisposableEffect(lifecycleOwner, reminderManager) {
+		val observer = LifecycleEventObserver { _, event ->
+			if (event == Lifecycle.Event.ON_RESUME) {
+				notificationsEnabled = reminderManager.areNotificationsEnabled()
+			}
+		}
+
+		lifecycleOwner.lifecycle.addObserver(observer)
+
+		onDispose {
+			lifecycleOwner.lifecycle.removeObserver(observer)
+		}
+	}
 	var downloadResolution by remember { mutableStateOf(appSettings.getDownloadResolution()) }
 	var keepScreenAwake by remember { mutableStateOf(appSettings.isKeepScreenAwake()) }
 	var downloadWifiOnly by remember { mutableStateOf(appSettings.isDownloadWifiOnly()) }
@@ -726,7 +741,33 @@ fun ProfileScreen(
 							)
 						}
 					}
+					if (remindersEnabled && !notificationsEnabled) {
+						Surface(
+							modifier = Modifier.fillMaxWidth(),
+							shape = RoundedCornerShape(16.dp),
+							color = MaterialTheme.colorScheme.errorContainer
+						) {
+							Column(
+								modifier = Modifier.padding(12.dp),
+								verticalArrangement = Arrangement.spacedBy(8.dp)
+							) {
+								Text(
+									text = stringResource(Res.string.notifications_disabled_warning),
+									style = MaterialTheme.typography.bodyMedium,
+									color = MaterialTheme.colorScheme.onErrorContainer
+								)
 
+								OutlinedButton(
+									onClick = {
+										reminderManager.openNotificationSettings()
+									},
+									modifier = Modifier.fillMaxWidth()
+								) {
+									Text(stringResource(Res.string.open_notification_settings))
+								}
+							}
+						}
+					}
 					if (remindersEnabled) {
 						Spacer(modifier = Modifier.height(8.dp))
 
