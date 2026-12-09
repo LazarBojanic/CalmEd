@@ -65,6 +65,23 @@ class AppApi(private val appHttpClient: AppHttpClient) : IAppApi {
 			return null
 		}
 	}
+	override suspend fun getAppleNonce(): Map<String, String> {
+		val response = client.post("/auth/apple/nonce")
+
+		if (response.status != HttpStatusCode.OK) {
+			throw IllegalStateException("Failed to obtain Apple authentication challenge")
+		}
+
+		val result = response.body<Map<String, String>>()
+
+		if (result["nonce"].isNullOrBlank() ||
+			result["attemptId"].isNullOrBlank()
+		) {
+			throw IllegalStateException("Invalid Apple authentication challenge")
+		}
+
+		return result
+	}
 	override suspend fun loginWithApple(dto: AppleLoginDto): TokenDto? {
 		val resp = client.post("/auth/apple") {
 			setBody(dto)

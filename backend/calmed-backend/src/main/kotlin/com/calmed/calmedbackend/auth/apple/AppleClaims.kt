@@ -8,5 +8,6 @@ data class AppleClaims(
 	val aud: String,
 	val sub: String,
 	val email: String?,
-	val emailVerified: Boolean?
+	val emailVerified: Boolean?,
+	val nonce: String? = null
 )

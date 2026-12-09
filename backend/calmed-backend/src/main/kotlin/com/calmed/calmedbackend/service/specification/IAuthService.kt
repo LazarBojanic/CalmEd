@@ -34,7 +34,11 @@ interface IAuthService {
 	suspend fun refresh(dto: RefreshDto): AppResult<TokenPairDto>
 	suspend fun logout(userId: UUID): AppResult<Unit>
 	suspend fun loginWithGoogle(idToken: String): AppResult<TokenPairDto>
-	suspend fun loginWithApple(identityToken: String): AppResult<TokenPairDto>
+	suspend fun loginWithApple(
+		identityToken: String,
+		nonce: String,
+		attemptId: String
+	): AppResult<TokenPairDto>
 
 	suspend fun validateEmail(email: String?): AppResult<Unit>
 	suspend fun validatePassword(p: String?, c: String?): AppResult<Unit>

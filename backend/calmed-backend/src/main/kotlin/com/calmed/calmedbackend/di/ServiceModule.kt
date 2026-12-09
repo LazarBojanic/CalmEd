@@ -31,6 +31,7 @@ import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
 import org.koin.dsl.module
+import com.calmed.calmedbackend.auth.apple.AppleAuthNonceService
 
 val serviceModule = module {
 	single {
@@ -50,7 +51,10 @@ val serviceModule = module {
 	single<IProgramExerciseService> { ProgramExerciseService(get()) }
 	single<IUserProgramService> { UserProgramService(get(), get()) }
 	single<IUserExerciseProgressService> { UserExerciseProgressService(get(), get()) }
-	single<IAuthService> { AuthService(get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+	single { AppleAuthNonceService() }
+	single<IAuthService> {
+		AuthService(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get())
+	}
 	single<IHomeService> { HomeService(get(), get(), get()) }
 	single<IPaymentService> { PaymentService(get(), get(), get(), get(), get(), get(), get()) }
 	single<IAccountDeletionService> { AccountDeletionService(get(), get(), get(), get(), get(), get(), get()) }

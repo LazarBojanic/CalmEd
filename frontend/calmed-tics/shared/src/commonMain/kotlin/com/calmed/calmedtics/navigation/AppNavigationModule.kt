@@ -52,6 +52,9 @@ import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.annotation.KoinExperimentalAPI
 import org.koin.dsl.module
 import org.koin.dsl.navigation3.navigation
+import com.calmed.calmedtics.http.IAppApi
+import com.calmed.calmedtics.auth.AppleAuthBridge
+import kotlinx.coroutines.CancellationException
 
 private val log = AppLog(LogTags.APP)
 
@@ -122,6 +125,7 @@ val appNavigationModule = module {
 		val session = koinAppViewModel<SessionViewModel>()
 		val authViewModel: AuthViewModel = koinViewModel()
 		val scope = rememberCoroutineScope()
+		val appApi = get<IAppApi>()
 
 		LoginScreen(
 			onNavigateRegister = { navigator.goTo(AppRoute.Register) },
@@ -136,7 +140,28 @@ val appNavigationModule = module {
 				}
 			},
 			onAppleSignIn = {
-				launchAppleSignIn()
+				scope.launch {
+					try {
+						val attempt = appApi.getAppleNonce()
+
+						val nonce = attempt["nonce"]
+							?: throw IllegalStateException("Missing Apple nonce")
+
+						val attemptId = attempt["attemptId"]
+							?: throw IllegalStateException("Missing Apple attempt ID")
+
+						AppleAuthBridge.saveNonce(nonce, attemptId)
+
+						launchAppleSignIn(nonce)
+					} catch (e: CancellationException) {
+						throw e
+					} catch (e: Exception) {
+						log.error("Failed to initialize Apple Sign-In")
+						AppleAuthBridge.onIdToken?.invoke(
+							Result.failure(e)
+						)
+					}
+				}
 			},
 			onGoogleSignIn = {
 				scope.launch {
@@ -159,10 +184,18 @@ val appNavigationModule = module {
 		val session = koinAppViewModel<SessionViewModel>()
 		val authViewModel: AuthViewModel = koinViewModel()
 		val scope = rememberCoroutineScope()
+		val appApi = get<IAppApi>()
 
 		RegisterScreen(
 			onNavigateLogin = { navigator.resetTo(AppRoute.Login) },
 			onRegisterSuccess = { navigator.resetTo(AppRoute.Login) },
+			onAppleLoginSuccess = {
+				scope.launch {
+					navigator.resetTo(
+						session.nextRouteOrNull() ?: AppRoute.Login
+					)
+				}
+			},
 			onGoogleSignIn = {
 				scope.launch {
 					try {
@@ -177,8 +210,29 @@ val appNavigationModule = module {
 				}
 			},
 			onAppleSignIn = {
-				launchAppleSignIn()
-			}
+				scope.launch {
+					try {
+						val attempt = appApi.getAppleNonce()
+
+						val nonce = attempt["nonce"]
+							?: throw IllegalStateException("Missing Apple nonce")
+
+						val attemptId = attempt["attemptId"]
+							?: throw IllegalStateException("Missing Apple attempt ID")
+
+						AppleAuthBridge.saveNonce(nonce, attemptId)
+
+						launchAppleSignIn(nonce)
+					} catch (e: CancellationException) {
+						throw e
+					} catch (e: Exception) {
+						log.error("Failed to initialize Apple Sign-In")
+						AppleAuthBridge.onIdToken?.invoke(
+							Result.failure(e)
+						)
+					}
+				}
+			},
 		)
 	}
 

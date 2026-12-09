@@ -62,7 +62,7 @@ fun LoginScreen(
     var appleSigningIn by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
-        AppleAuthBridge.onIdToken = { result ->
+        val callback: (Result<String>) -> Unit = { result ->
             appleSigningIn = true
 
             scope.launch {
@@ -80,6 +80,7 @@ fun LoginScreen(
 
                         if (success) onLoginSuccess()
                     } else {
+                        AppleAuthBridge.clearNonce()
                         log.error("Apple Sign-In callback failed")
                         viewModel.reportAppleSignInFailure()
                     }
@@ -91,8 +92,13 @@ fun LoginScreen(
             }
         }
 
+        AppleAuthBridge.onIdToken = callback
+
         onDispose {
-            AppleAuthBridge.onIdToken = null
+            if (AppleAuthBridge.onIdToken === callback) {
+                AppleAuthBridge.onIdToken = null
+                AppleAuthBridge.clearNonce()
+            }
         }
     }
 

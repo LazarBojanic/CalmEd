@@ -16,6 +16,22 @@ fun Application.configureHTTP() {
 	install(RateLimit) {
 		register(RateLimitName("auth")) {
 			rateLimiter(limit = 20, refillPeriod = 60.seconds)
+
+			requestKey { call ->
+				val remoteHost = call.request.local.remoteHost
+				val trustedProxyIp = System.getenv("TRUSTED_PROXY_IP")
+
+				if (!trustedProxyIp.isNullOrBlank() &&
+					remoteHost == trustedProxyIp
+				) {
+					call.request.headers["X-Real-IP"]
+						?.trim()
+						?.takeIf { it.isNotBlank() }
+						?: remoteHost
+				} else {
+					remoteHost
+				}
+			}
 		}
 		register(RateLimitName("support")) {
 			rateLimiter(limit = 5, refillPeriod = 60.seconds)

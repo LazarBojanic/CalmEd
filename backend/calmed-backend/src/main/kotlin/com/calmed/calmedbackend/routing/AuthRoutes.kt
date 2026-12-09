@@ -34,10 +34,7 @@ import java.net.URLEncoder
 import java.util.UUID
 import com.calmed.calmedbackend.model.dto.request.GoogleLoginDto
 import com.calmed.calmedbackend.service.specification.IAuthService
-import io.ktor.server.request.httpMethod
-import io.ktor.server.request.queryString
-import io.ktor.server.request.receiveParameters
-import io.ktor.server.response.respondRedirect
+import com.calmed.calmedbackend.auth.apple.AppleAuthNonceService
 
 
 
@@ -94,12 +91,33 @@ fun Route.authRoutes() {
 			}
 		}
 	}
+	route("/auth/apple/nonce") {
+		val appleAuthNonceService by inject<AppleAuthNonceService>()
 
+		post {
+			val attempt = appleAuthNonceService.generateNonce()
+
+			call.response.headers.append("Cache-Control", "no-store")
+
+			call.respond(
+				HttpStatusCode.OK,
+				mapOf(
+					"attemptId" to attempt.attemptId,
+					"nonce" to attempt.nonce
+				)
+			)
+		}
+	}
 	route(path = "/auth/apple") {
 		post {
 			val dto = call.receive<AppleLoginDto>()
 
-			val result: AppResult<TokenPairDto> = authService.loginWithApple(dto.identityToken)
+			val result: AppResult<TokenPairDto> =
+				authService.loginWithApple(
+					identityToken = dto.identityToken,
+					nonce = dto.nonce,
+					attemptId = dto.attemptId
+				)
 
 			when (result) {
 				is AppResult.Success -> {

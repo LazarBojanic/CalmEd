@@ -1,3 +1,3 @@
 package com.calmed.calmedtics.auth
 
-expect fun launchAppleSignIn()
+expect fun launchAppleSignIn(nonce: String)

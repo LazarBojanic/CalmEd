@@ -48,14 +48,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import org.apache.commons.mail.DefaultAuthenticator
-import org.apache.commons.mail.HtmlEmail
 import org.apache.commons.validator.routines.EmailValidator
 import org.slf4j.LoggerFactory
 import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import com.calmed.calmedbackend.auth.apple.AppleAuthNonceService
 
 private val REFRESH_ROTATION_GRACE: Duration = Duration.ofSeconds(60)
 
@@ -71,11 +70,7 @@ class AuthService(private val userService: IUserService,
 				  private val refreshTokenService: IRefreshTokenService,
 	private val userInfoTicsService: IUserInfoTicsService,
 	private val userProgramService: IUserProgramService,
-	private val userExerciseProgressService: com.calmed.calmedbackend.service.specification.IUserExerciseProgressService,
-	private val jwtConfig: JwtConfig,
-				  private val emailConfig: EmailConfig,
-				  private val appleConfig: AppleConfig,
-				  private val googleOAuthConfig: GoogleOAuthConfig
+	private val userExerciseProgressService: com.calmed.calmedbackend.service.specification.IUserExerciseProgressService, private val jwtConfig: JwtConfig, private val emailConfig: EmailConfig, private val appleConfig: AppleConfig, private val googleOAuthConfig: GoogleOAuthConfig, private val appleAuthNonceService: AppleAuthNonceService
 ) : IAuthService {
 	private val logger = LoggerFactory.getLogger(AuthService::class.java)
 	private val googleHttp = HttpClient {
@@ -472,8 +467,35 @@ class AuthService(private val userService: IUserService,
 		}
 	}
 
-	override suspend fun loginWithApple(identityToken: String): AppResult<TokenPairDto> {
+	override suspend fun loginWithApple(
+		identityToken: String,
+		nonce: String,
+		attemptId: String
+	): AppResult<TokenPairDto> {
+
 		val tokenInfoResult = verifyAppleIdentityToken(identityToken)
+
+		if (tokenInfoResult is AppResult.Success) {
+			val tokenNonce = tokenInfoResult.data.nonce
+
+			if (nonce.isBlank() || tokenNonce != nonce) {
+				return AppResult.Failure(
+					HttpStatusCode.Unauthorized,
+					"Invalid Apple nonce."
+				)
+			}
+
+			if (!appleAuthNonceService.validateAndConsume(
+					attemptId = attemptId,
+					nonce = tokenNonce
+				)) {
+				return AppResult.Failure(
+					HttpStatusCode.Unauthorized,
+					"Invalid, expired or already used Apple nonce."
+				)
+			}
+		}
+
 		return withResultTransaction {
 			when (tokenInfoResult) {
 				is AppResult.Success -> {

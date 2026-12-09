@@ -43,6 +43,7 @@ interface IAppApi {
 
     suspend fun getUserInfoTicsByUserId(userId: String): UserInfoTicsDto?
     suspend fun updateUserInfoTics(id: String, dto: UserInfoTicsUpdateDto): UserInfoTicsDto?
+    suspend fun getAppleNonce(): Map<String, String>
     suspend fun loginWithApple(dto: AppleLoginDto): TokenDto?
     suspend fun getHome(year: Int, month: Int): HomeDto?
     suspend fun getAllProgramExercises(): List<ProgramExerciseDto>?

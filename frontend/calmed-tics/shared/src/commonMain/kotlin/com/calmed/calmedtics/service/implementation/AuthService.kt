@@ -11,6 +11,7 @@ import com.calmed.calmedtics.model.dto.request.RegisterUserDto
 import com.calmed.calmedtics.model.dto.request.SupportMessageRequestDto
 import com.calmed.calmedtics.service.specification.IAuthService
 import com.calmed.calmedtics.store.ITokenStore
+import com.calmed.calmedtics.auth.AppleAuthBridge
 
 class AuthService(
     private val api: IAppApi,
@@ -92,10 +93,24 @@ class AuthService(
     }
 
     override suspend fun loginWithApple(identityToken: String): Boolean {
-        val token = api.loginWithApple(
-            dto = AppleLoginDto(identityToken = identityToken)
-        )
-        return storeTokenIfValid(token)
+        val attempt = AppleAuthBridge.consumeNonce() ?: return false
+
+        return try {
+            val token = api.loginWithApple(
+                dto = AppleLoginDto(
+                    identityToken = identityToken,
+                    nonce = attempt.nonce,
+                    attemptId = attempt.attemptId
+                )
+            )
+
+            storeTokenIfValid(token)
+
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            false
+        }
     }
 
     override suspend fun sendSupportMessage(

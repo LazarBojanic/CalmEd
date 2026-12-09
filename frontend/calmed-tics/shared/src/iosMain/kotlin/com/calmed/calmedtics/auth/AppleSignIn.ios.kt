@@ -5,14 +5,11 @@ import platform.Foundation.*
 import platform.UIKit.*
 import platform.darwin.NSObject
 import platform.AuthenticationServices.*
-import kotlin.random.Random
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
-import kotlinx.coroutines.suspendCancellableCoroutine
+
 
 private var appleSignInDelegate: AppleSignInDelegate? = null
 
-actual fun launchAppleSignIn() {
+actual fun launchAppleSignIn(nonce: String) {
     val delegate = AppleSignInDelegate()
     appleSignInDelegate = delegate
     
@@ -26,8 +23,8 @@ actual fun launchAppleSignIn() {
                 ASAuthorizationScopeEmail
             )
         )
-        
-        request.nonce = generateNonce()
+
+        request.nonce = nonce
         
         val controller = ASAuthorizationController(listOf(request))
         controller.delegate = delegate
@@ -41,11 +38,6 @@ actual fun launchAppleSignIn() {
         )
         appleSignInDelegate = null
     }
-}
-
-private fun generateNonce(): String {
-    val characters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
-    return (1..32).map { characters.random() }.joinToString("")
 }
 
 private class AppleSignInDelegate : NSObject(), 

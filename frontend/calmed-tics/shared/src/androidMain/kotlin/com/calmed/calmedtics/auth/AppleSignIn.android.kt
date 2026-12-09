@@ -7,14 +7,13 @@ import java.util.UUID
 import calmedtics.shared.BuildConfig
 import org.koin.core.context.GlobalContext
 
-actual fun launchAppleSignIn() {
+actual fun launchAppleSignIn(nonce: String) {
     val context = GlobalContext.get().get<android.content.Context>()
 
     val clientId = BuildConfig.appleWebClientId
     val redirectUri = BuildConfig.appleCallbackURI
 
     val state = UUID.randomUUID().toString()
-    val nonce = UUID.randomUUID().toString()
 
     AppleAuthStateStore.save(context, state)
 

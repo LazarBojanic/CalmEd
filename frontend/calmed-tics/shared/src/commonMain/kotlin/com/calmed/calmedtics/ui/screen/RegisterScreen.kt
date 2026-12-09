@@ -16,16 +16,47 @@ import com.calmed.calmedtics.viewmodel.AuthViewModel
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
+import com.calmed.calmedtics.auth.AppleAuthBridge
 
 @Composable
 fun RegisterScreen(
 	onNavigateLogin: () -> Unit,
 	onRegisterSuccess: () -> Unit,
+	onAppleLoginSuccess: () -> Unit,
 	onGoogleSignIn: () -> Unit,
 	onAppleSignIn: () -> Unit,
 	viewModel: AuthViewModel = koinViewModel()
 ) {
 	val scope = rememberCoroutineScope()
+	DisposableEffect(Unit) {
+		val callback: (Result<String>) -> Unit = { result ->
+
+			scope.launch {
+				val identityToken = result.getOrNull()
+
+				if (!identityToken.isNullOrBlank()) {
+					val success = viewModel.loginWithApple(identityToken)
+
+					if (success) {
+						onAppleLoginSuccess()
+					}
+				} else {
+					AppleAuthBridge.clearNonce()
+					viewModel.reportAppleSignInFailure()
+				}
+			}
+		}
+
+		AppleAuthBridge.onIdToken = callback
+
+		onDispose {
+			if (AppleAuthBridge.onIdToken === callback) {
+				AppleAuthBridge.onIdToken = null
+				AppleAuthBridge.clearNonce()
+			}
+
+		}
+	}
 	val loading by viewModel.loading.collectAsStateWithLifecycle(LocalLifecycleOwner.current)
 	val error by viewModel.error.collectAsStateWithLifecycle(LocalLifecycleOwner.current)
 	val info by viewModel.info.collectAsStateWithLifecycle(LocalLifecycleOwner.current)
