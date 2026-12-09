@@ -66,14 +66,14 @@ class AppApi(private val appHttpClient: AppHttpClient) : IAppApi {
 		}
 	}
 	override suspend fun loginWithApple(dto: AppleLoginDto): TokenDto? {
-		return try {
-			val resp = client.post("/auth/apple") { setBody(dto) }
-			when (resp.status) {
-				HttpStatusCode.OK, HttpStatusCode.Created -> resp.body<TokenDto>()
-				else -> null
-			}
-		} catch (_: Exception) {
-			null
+		val resp = client.post("/auth/apple") {
+			setBody(dto)
+		}
+
+		return when (resp.status) {
+			HttpStatusCode.OK,
+			HttpStatusCode.Created -> resp.body<TokenDto>()
+			else -> null
 		}
 	}
 	override suspend fun forgotPassword(dto: ForgotPasswordDto): MessageDto? {

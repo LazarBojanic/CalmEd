@@ -39,6 +39,12 @@ import calmedtics.shared.generated.resources.logging_in
 import calmedtics.shared.generated.resources.login_title
 import calmedtics.shared.generated.resources.password_label
 import calmedtics.shared.generated.resources.use_offline_mode
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
 
 private val log = AppLog(LogTags.AUTH)
 
@@ -53,21 +59,44 @@ fun LoginScreen(
     viewModel: AuthViewModel = koinViewModel()
 ) {
     val scope = rememberCoroutineScope()
+    var appleSigningIn by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        AppleAuthBridge.onIdToken = { idToken ->
-            if(idToken.isSuccess){
-                log.debug("Apple id_token received len=${idToken.getOrNull()?.length ?: 0}")
-                scope.launch {
-                    val ok = viewModel.loginWithApple(identityToken = idToken.getOrNull() ?: "")
-                    log.debug("Apple login result=$ok")
-                    if (ok) onLoginSuccess()
+    DisposableEffect(Unit) {
+        AppleAuthBridge.onIdToken = { result ->
+            appleSigningIn = true
+
+            scope.launch {
+                var success = false
+
+                try {
+                    val identityToken = result.getOrNull()
+
+                    if (!identityToken.isNullOrBlank()) {
+                        log.debug("Apple callback received")
+
+                        success = viewModel.loginWithApple(identityToken)
+
+                        log.debug("Apple login result=$success")
+
+                        if (success) onLoginSuccess()
+                    } else {
+                        log.error("Apple Sign-In callback failed")
+                        viewModel.reportAppleSignInFailure()
+                    }
+                } finally {
+                    if (!success) {
+                        appleSigningIn = false
+                    }
                 }
             }
-
-            AppleAuthBridge.onIdToken = null
         }
 
+        onDispose {
+            AppleAuthBridge.onIdToken = null
+        }
+    }
+
+    LaunchedEffect(Unit) {
         GoogleAuthBridge.onIdToken = { idToken ->
             if (idToken.isSuccess) {
                 scope.launch {
@@ -85,6 +114,24 @@ fun LoginScreen(
 
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    if (appleSigningIn) {
+        AuthScaffold(title = stringResource(Res.string.login_title)) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                CircularProgressIndicator()
+
+                Text(
+                    text = stringResource(Res.string.logging_in),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+
+        return
+    }
 
     AuthScaffold(title = stringResource(Res.string.login_title)) {
             if (error != null) {

@@ -71,13 +71,10 @@ class MainActivity : FragmentActivity() {
 		if (data.scheme != "calmed") return
 		if (data.host != "apple") return
 
-		val expectedState = AppleAuthStateStore.consume(this)
-		val returnedState = data.getQueryParameter("state")
-		if (expectedState.isNullOrBlank() || returnedState != expectedState) {
-			authLog.error("Apple callback state mismatch; rejecting")
-			AppleAuthBridge.onIdToken?.invoke(
-				Result.failure(IllegalStateException("Apple Sign-In failed: invalid state"))
-			)
+		val returnedState = data.getQueryParameters("state").singleOrNull()
+
+		if (!AppleAuthStateStore.validateAndConsume(this, returnedState)) {
+			authLog.error("Apple callback state invalid, expired or already used; rejecting")
 			return
 		}
 

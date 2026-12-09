@@ -100,6 +100,9 @@ fun App() {
 				when (val route = backStack.lastOrNull()) {
 					null,
 					is AppRoute.Splash,
+					is AppRoute.Login,
+					is AppRoute.Register,
+					is AppRoute.ForgotPassword,
 					is AppRoute.Video -> Unit
 
 					is AppRoute.Offline -> {

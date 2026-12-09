@@ -92,14 +92,10 @@ class AuthService(
     }
 
     override suspend fun loginWithApple(identityToken: String): Boolean {
-        return try {
-            val token = api.loginWithApple(
-                dto = AppleLoginDto(identityToken = identityToken)
-            )
-            storeTokenIfValid(token)
-        } catch (e: Exception) {
-            false
-        }
+        val token = api.loginWithApple(
+            dto = AppleLoginDto(identityToken = identityToken)
+        )
+        return storeTokenIfValid(token)
     }
 
     override suspend fun sendSupportMessage(

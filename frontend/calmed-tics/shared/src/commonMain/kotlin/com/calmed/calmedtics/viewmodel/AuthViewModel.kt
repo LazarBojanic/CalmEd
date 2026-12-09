@@ -141,4 +141,9 @@ class AuthViewModel(
             _loading.value = false
         }
     }
+    suspend fun reportAppleSignInFailure() {
+        _info.value = null
+        _loading.value = false
+        _error.value = getString(Res.string.auth_apple_failed)
+    }
 }

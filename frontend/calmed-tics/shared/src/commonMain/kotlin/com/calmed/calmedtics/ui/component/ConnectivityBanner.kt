@@ -37,7 +37,7 @@ import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 
 private const val BANNER_VISIBLE_MS = 4_000L
-
+private const val BANNER_DELAY_MS = 2_000L
 @Composable
 fun ConnectivityBanner(
 	modifier: Modifier = Modifier,
@@ -47,11 +47,13 @@ fun ConnectivityBanner(
 	var visible by remember { mutableStateOf(false) }
 
 	LaunchedEffect(network) {
+		visible = false
+
 		if (network == NetworkType.None) {
+			delay(BANNER_DELAY_MS)
+
 			visible = true
 			delay(BANNER_VISIBLE_MS)
-			visible = false
-		} else {
 			visible = false
 		}
 	}
