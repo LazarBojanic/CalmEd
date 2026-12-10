@@ -50,9 +50,19 @@ class AppleIdTokenVerifier(
 
         val iss = claims.issuer
 
-        val sub = claims.subject ?: error("Missing sub")
+        val sub = claims.subject
+            ?.takeIf { it.isNotBlank() }
+            ?: error("Missing sub")
+
         val email = claims.getStringClaim("email")
-        val emailVerified = claims.getBooleanClaim("email_verified")
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+
+        val emailVerified = when (val value = claims.getClaim("email_verified")) {
+            is Boolean -> value
+            is String -> value == "true"
+            else -> false
+        }
         val nonce = claims.getStringClaim("nonce")
 
         return AppleClaims(

@@ -32,6 +32,7 @@ import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
 import org.koin.dsl.module
 import com.calmed.calmedbackend.auth.apple.AppleAuthNonceService
+import com.calmed.calmedbackend.auth.apple.AppleIdTokenVerifier
 
 val serviceModule = module {
 	single {
@@ -52,8 +53,33 @@ val serviceModule = module {
 	single<IUserProgramService> { UserProgramService(get(), get()) }
 	single<IUserExerciseProgressService> { UserExerciseProgressService(get(), get()) }
 	single { AppleAuthNonceService() }
+
+	single {
+		AppleIdTokenVerifier(
+			http = HttpClient {
+				install(ContentNegotiation) {
+					json(Json { ignoreUnknownKeys = true })
+				}
+			},
+			config = get<AppleConfig>()
+		)
+	}
+
 	single<IAuthService> {
-		AuthService(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get())
+		AuthService(
+			get(),
+			get(),
+			get(),
+			get(),
+			get(),
+			get(),
+			get(),
+			get(),
+			get(),
+			get(),
+			get(),
+			get()
+		)
 	}
 	single<IHomeService> { HomeService(get(), get(), get()) }
 	single<IPaymentService> { PaymentService(get(), get(), get(), get(), get(), get(), get()) }

@@ -70,7 +70,8 @@ class AuthService(private val userService: IUserService,
 				  private val refreshTokenService: IRefreshTokenService,
 	private val userInfoTicsService: IUserInfoTicsService,
 	private val userProgramService: IUserProgramService,
-	private val userExerciseProgressService: com.calmed.calmedbackend.service.specification.IUserExerciseProgressService, private val jwtConfig: JwtConfig, private val emailConfig: EmailConfig, private val appleConfig: AppleConfig, private val googleOAuthConfig: GoogleOAuthConfig, private val appleAuthNonceService: AppleAuthNonceService
+	private val userExerciseProgressService: com.calmed.calmedbackend.service.specification.IUserExerciseProgressService, private val jwtConfig: JwtConfig, private val emailConfig: EmailConfig, private val appleConfig: AppleConfig, private val googleOAuthConfig: GoogleOAuthConfig, private val appleAuthNonceService: AppleAuthNonceService,
+	              private val appleIdTokenVerifier: AppleIdTokenVerifier
 ) : IAuthService {
 	private val logger = LoggerFactory.getLogger(AuthService::class.java)
 	private val googleHttp = HttpClient {
@@ -78,11 +79,7 @@ class AuthService(private val userService: IUserService,
 			json(Json { ignoreUnknownKeys = true })
 		}
 	}
-	private val appleHttp = HttpClient {
-		install(ContentNegotiation) {
-			json(Json { ignoreUnknownKeys = true })
-		}
-	}
+
 	@Serializable
 	data class GoogleTokenInfo(val sub: String? = null,
 							   val email: String? = null,
@@ -502,7 +499,10 @@ class AuthService(private val userService: IUserService,
 					val tokenInfo = tokenInfoResult.data
 					val appleSub = tokenInfo.sub
 					val email = tokenInfo.email
-					val safeEmail = email ?: "apple_${appleSub}@apple.local"
+						?.trim()
+						?.takeIf { it.isNotBlank() }
+
+					val emailVerified = tokenInfo.emailVerified == true
 
 					val existingApple = authCredentialService.findRawByProviderUserIdAndType(
 						providerUserId = appleSub,
@@ -513,8 +513,7 @@ class AuthService(private val userService: IUserService,
 						val userRes = userService.getById(existingApple.userId)
 						return@withResultTransaction when (userRes) {
 							is AppResult.Success -> {
-								val emailToUse = userRes.data.email.ifBlank { safeEmail }
-								createTokenPair(existingApple.userId, emailToUse)
+								createTokenPair(existingApple.userId, userRes.data.email)
 							}
 							is AppResult.Failure -> AppResult.Failure(userRes.httpStatusCode, userRes.message)
 						}
@@ -522,13 +521,40 @@ class AuthService(private val userService: IUserService,
 
 
 
+					if (email.isNullOrBlank()) {
+						return@withResultTransaction AppResult.Failure(
+							HttpStatusCode.Unauthorized,
+							"Apple account did not provide an email address."
+						)
+					}
+
+					if (!emailVerified) {
+						return@withResultTransaction AppResult.Failure(
+							HttpStatusCode.Unauthorized,
+							"Apple email address is not verified."
+						)
+					}
+
+					val safeEmail = email
 					val username = safeEmail.substringBefore("@")
 					val userResult = userService.getByEmail(safeEmail)
 					var createdNewUser = false
 
 					val resolvedUserResult = when (userResult) {
-						is AppResult.Success -> userResult
+						is AppResult.Success -> {
+							return@withResultTransaction AppResult.Failure(
+								HttpStatusCode.Conflict,
+								"An account already exists with this email address. Please sign in using your original sign-in method."
+							)
+						}
+
 						is AppResult.Failure -> {
+							if (userResult.httpStatusCode != HttpStatusCode.NotFound) {
+								return@withResultTransaction AppResult.Failure(
+									userResult.httpStatusCode,
+									userResult.message
+								)
+							}
 							val newUser = User.createNew(
 								email = safeEmail,
 								username = username,
@@ -1357,8 +1383,7 @@ class AuthService(private val userService: IUserService,
 	}
 	private suspend fun verifyAppleIdentityToken(identityToken: String): AppResult<AppleClaims> {
 		return try {
-			val verifier = AppleIdTokenVerifier(appleHttp, appleConfig)
-			val claims = verifier.verify(identityToken)
+			val claims = appleIdTokenVerifier.verify(identityToken)
 
 			if (claims.sub.isEmpty()) {
 				AppResult.Failure(HttpStatusCode.Unauthorized, "Apple token missing sub")
