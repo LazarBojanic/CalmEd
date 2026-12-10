@@ -270,6 +270,7 @@
     <string name="home_load_failed">Failed to load home.</string>
     <string name="notifications_disabled_warning">Notifications are disabled. You will not receive exercise reminders until notifications are enabled.</string>
     <string name="open_notification_settings">Open Settings</string>
+    <string name="purchase_linked_to_other_account">This purchase is already linked to another CalmEd account.</string>
 
     <!-- Calendar weekday initials -->
     <string-array name="weekday_initials">

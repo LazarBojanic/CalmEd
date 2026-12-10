@@ -137,24 +137,31 @@ class AndroidBillingService(
     }
 
     override suspend fun restore() {
+        for (result in restoreForVerification()) {
+            _purchaseResults.tryEmit(result)
+        }
+    }
+
+    override suspend fun restoreForVerification(): List<PurchaseResult> {
         connect()
+
         val inAppPurchases = queryOwnedPurchases(BillingClient.ProductType.INAPP)
         val subPurchases = queryOwnedPurchases(BillingClient.ProductType.SUBS)
         val restored = (inAppPurchases + subPurchases).distinctBy { it.purchaseToken }
-        log.debug("Restoring purchases, found ${restored.size} owned purchase(s).")
-        if (restored.isEmpty()) {
-            _purchaseResults.tryEmit(PurchaseResult.NothingToRestore)
-            return
-        }
-        restored.forEach(::processPurchase)
-    }
 
+        log.debug("Restoring purchases, found ${restored.size} owned purchase(s).")
+
+        if (restored.isEmpty()) {
+            return listOf(PurchaseResult.NothingToRestore)
+        }
+
+        return restored.mapNotNull(::toPurchaseResult)
+    }
     override fun close() {
         if (billingClient.isReady) {
             billingClient.endConnection()
         }
     }
-
     override fun onPurchasesUpdated(result: BillingResult, purchases: MutableList<Purchase>?) {
         when (result.responseCode) {
             BillingClient.BillingResponseCode.OK -> {
@@ -268,21 +275,23 @@ class AndroidBillingService(
     }
 
     private fun processPurchase(purchase: Purchase) {
+        val result = toPurchaseResult(purchase) ?: return
+        _purchaseResults.tryEmit(result)
+    }
+
+    private fun toPurchaseResult(purchase: Purchase): PurchaseResult.Success? {
         if (purchase.purchaseState != Purchase.PurchaseState.PURCHASED) {
-            log.debug("Purchase state is ${purchase.purchaseState}, skipping acknowledgement until purchased.")
-            return
+            log.debug("Purchase state is ${purchase.purchaseState}, skipping until purchased.")
+            return null
         }
 
-        val productId = purchase.products.firstOrNull() ?: ""
-        _purchaseResults.tryEmit(
-            PurchaseResult.Success(
-                paymentProvider = PaymentProvider.GOOGLE,
-                googleOrderId = purchase.orderId,
-                googlePurchaseToken = purchase.purchaseToken,
-                purchaseData = purchase.originalJson,
-                signature = purchase.signature,
-                productId = productId
-            )
+        return PurchaseResult.Success(
+            paymentProvider = PaymentProvider.GOOGLE,
+            googleOrderId = purchase.orderId,
+            googlePurchaseToken = purchase.purchaseToken,
+            purchaseData = purchase.originalJson,
+            signature = purchase.signature,
+            productId = purchase.products.firstOrNull() ?: ""
         )
     }
 

@@ -23,6 +23,10 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
+import calmedtics.shared.generated.resources.purchase_linked_to_other_account
+import com.calmed.calmedtics.http.GooglePurchaseAccountConflictException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
 
 class PaymentViewModel(
 	private val api: IAppApi,
@@ -44,7 +48,30 @@ class PaymentViewModel(
 
 	private val _paid = MutableStateFlow(false)
 	val paid: StateFlow<Boolean> = _paid.asStateFlow()
+	private enum class PurchaseOrigin {
+		NEW_PURCHASE,
+		AUTO_RESTORE,
+		MANUAL_RESTORE
+	}
 
+	private val restoreMutex = Mutex()
+
+	private suspend fun restorePurchases(origin: PurchaseOrigin) {
+		restoreMutex.lock()
+		try {
+			val results = billingService.restoreForVerification()
+			for (result in results) {
+				if (origin == PurchaseOrigin.AUTO_RESTORE &&
+					result is PurchaseResult.NothingToRestore
+				) {
+					continue
+				}
+				handlePurchaseResult(result, origin)
+			}
+		} finally {
+			restoreMutex.unlock()
+		}
+	}
 	init {
 		viewModelScope.launch {
 			billingService.purchaseResults.collectLatest { result ->
@@ -54,7 +81,7 @@ class PaymentViewModel(
 		viewModelScope.launch {
 			try {
 				billingService.connect()
-				billingService.restore()
+				restorePurchases(PurchaseOrigin.AUTO_RESTORE)
 				_priceLabel.value = billingService.productPrice(BillingProducts.APP_ACCESS)
 			} catch (t: Throwable) {
 				// Auto-restore is best-effort; ignore failures.
@@ -82,8 +109,9 @@ class PaymentViewModel(
 		viewModelScope.launch {
 			_loading.value = true
 			_error.value = null
+			_info.value = null
 			try {
-				billingService.restore()
+				restorePurchases(PurchaseOrigin.MANUAL_RESTORE)
 			} catch (t: Throwable) {
 				_error.value = t.message ?: getString(Res.string.error_payment_verification)
 			} finally {
@@ -92,7 +120,10 @@ class PaymentViewModel(
 		}
 	}
 
-	private suspend fun handlePurchaseResult(result: PurchaseResult) {
+	private suspend fun handlePurchaseResult(
+		result: PurchaseResult,
+		origin: PurchaseOrigin = PurchaseOrigin.NEW_PURCHASE
+	) {
 		when (result) {
 			is PurchaseResult.Success -> {
 				_loading.value = true
@@ -135,6 +166,20 @@ class PaymentViewModel(
 						_paid.value = true
 					} else {
 						_error.value = getString(Res.string.error_payment_not_confirmed)
+					}
+				} catch (e: CancellationException) {
+					throw e
+				} catch (e: GooglePurchaseAccountConflictException) {
+					when (origin) {
+						PurchaseOrigin.AUTO_RESTORE -> Unit
+
+						PurchaseOrigin.MANUAL_RESTORE -> {
+							_error.value = getString(Res.string.purchase_linked_to_other_account)
+						}
+
+						PurchaseOrigin.NEW_PURCHASE -> {
+							_error.value = getString(Res.string.error_payment_verification)
+						}
 					}
 				} catch (t: Throwable) {
 					_error.value = t.message ?: getString(Res.string.error_payment_verification)

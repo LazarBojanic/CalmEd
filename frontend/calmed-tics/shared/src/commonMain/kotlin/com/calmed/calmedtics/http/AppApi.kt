@@ -36,6 +36,7 @@ import io.ktor.client.request.forms.formData
 import io.ktor.http.ContentType
 import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
+import io.ktor.client.plugins.expectSuccess
 
 class AppApi(private val appHttpClient: AppHttpClient) : IAppApi {
 	private val client get() = appHttpClient.client
@@ -242,8 +243,16 @@ class AppApi(private val appHttpClient: AppHttpClient) : IAppApi {
 	}
 
 	override suspend fun verifyGooglePurchase(dto: VerifyGoogleReceiptDto): PaymentStatusDto? {
-		val resp: HttpResponse = client.post("/payment/google/verify") { setBody(dto) }
-		return if (resp.status == HttpStatusCode.OK) resp.body() else null
+		val response = client.post("/payment/google/verify") {
+			expectSuccess = false
+			setBody(dto)
+		}
+
+		return when (response.status) {
+			HttpStatusCode.OK -> response.body()
+			HttpStatusCode.Conflict -> throw GooglePurchaseAccountConflictException()
+			else -> null
+		}
 	}
 	override suspend fun sendSupportMessage(
 		request: SupportMessageRequestDto
@@ -256,3 +265,4 @@ class AppApi(private val appHttpClient: AppHttpClient) : IAppApi {
 	}
 }
 
+class GooglePurchaseAccountConflictException : Exception()
