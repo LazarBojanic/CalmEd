@@ -486,7 +486,7 @@ class PaymentService(
                         token = purchaseToken
                     )
                 } catch (e: Exception) {
-                    logger.warn("Google Play Developer API validation failed for user {}", userId, e)
+                    logger.warn("Google Play Developer API validation failed ({})", e.javaClass.simpleName)
                     null
                 }
             }
@@ -533,7 +533,7 @@ class PaymentService(
                     environment = environment
                 )
                 if (grant == EntitlementGrantResult.CONFLICT) {
-                    logger.warn("Google purchase {} already claimed by another account, attempted by {}", purchaseToken, userId)
+                    logger.warn("Google Play purchase verification rejected: purchase already linked to another account")
                     return@withTransaction AppResult.Failure(HttpStatusCode.Conflict, "This Google Play purchase has already been redeemed by another account")
                 }
 
@@ -558,7 +558,7 @@ class PaymentService(
 
             paymentStatus(userId)
         } catch (e: Exception) {
-            logger.error("Exception during Google purchase processing for user {}", userId, e)
+            logger.error("Google purchase processing failed ({})", e.javaClass.simpleName)
             AppResult.Failure(HttpStatusCode.InternalServerError, "Failed to process Google purchase.")
         }
     }

@@ -87,7 +87,7 @@ class GooglePlayDeveloperApi(private val serviceAccountJson: String) {
                 return@withContext null
             }
             if (response.statusCode() !in 200..299) {
-                logger.warn("Google Play Developer API returned {}: {}", response.statusCode(), response.body())
+                logger.warn("Google Play Developer API returned HTTP {}", response.statusCode())
                 return@withContext null
             }
 
