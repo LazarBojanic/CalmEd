@@ -87,8 +87,12 @@ class RefreshTokenService(private val refreshTokenRepository: IRefreshTokenRepos
 			for (token in refreshTokenRepository.findAllByUserId(userId)) {
 				refreshTokenRepository.update(
 					token.copy(
-						revokedAt = now, replacedBy = replacedBy
+						revokedAt = now,
+						replacedBy = replacedBy
 					)
+				) ?: return@withResultTransaction AppResult.Failure(
+					HttpStatusCode.InternalServerError,
+					"Failed to revoke refresh token."
 				)
 			}
 			AppResult.Success(Unit)

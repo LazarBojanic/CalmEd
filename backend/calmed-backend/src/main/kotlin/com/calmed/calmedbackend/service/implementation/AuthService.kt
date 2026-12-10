@@ -55,7 +55,8 @@ import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import com.calmed.calmedbackend.auth.apple.AppleAuthNonceService
-
+import com.calmed.calmedbackend.model.raw.usedpasswordresettoken.UsedPasswordResetTokenTable
+import org.jetbrains.exposed.v1.jdbc.insertIgnore
 private val REFRESH_ROTATION_GRACE: Duration = Duration.ofSeconds(60)
 
 private fun RefreshToken.isWithinRotationGrace(now: Instant = Instant.now()): Boolean {
@@ -1258,76 +1259,117 @@ class AuthService(private val userService: IUserService,
 
 	}
 
-	override suspend fun resetPassword(token: String, newPassword: String
+	override suspend fun resetPassword(
+		token: String,
+		newPassword: String
 	): AppResult<Unit> {
-		return withResultTransaction {
-			try {
+		class ResetFailed(val failure: AppResult.Failure) : RuntimeException()
+
+		val invalidResetToken = AppResult.Failure(
+			HttpStatusCode.Unauthorized,
+			"Invalid or already used password reset token."
+		)
+
+		return try {
+			withResultTransaction {
 				val decodedToken = try {
 					passwordResetVerifier().verify(token)
-				}
-				catch (e: JWTVerificationException) {
+				} catch (e: JWTVerificationException) {
 					logger.debug("Password reset token verification failed", e)
 					return@withResultTransaction AppResult.Failure(
-						HttpStatusCode.Unauthorized, "Failed to verify token."
+						HttpStatusCode.Unauthorized,
+						"Failed to verify token."
 					)
 				}
 
-				if (decodedToken != null && decodedToken.getClaim("typ").asString() == TokenType.PASSWORD_RESET.name) {
-					val userId = UUID.fromString(decodedToken.subject)
-					val validation = validatePassword(newPassword, newPassword)
-					if (validation is AppResult.Failure) {
-						return@withResultTransaction validation
-					}
-					val credentialResult = authCredentialService.getByUserIdAndType(userId, AuthCredentialType.BASIC)
-
-					when (credentialResult) {
-						is AppResult.Success -> {
-							val hashedPasswordResult = hashTextBCrypt(newPassword)
-							when (hashedPasswordResult) {
-								is AppResult.Success -> {
-									val credential = credentialResult.data
-									authCredentialService.update(
-										AuthCredential(
-											id = credential.id,
-											userId = userId,
-											type = credential.type,
-											passwordHash = hashedPasswordResult.data,
-											createdAt = credential.createdAt,
-											updatedAt = Instant.now()
-										)
-									)
-									refreshTokenService.revokeAllByUserId(userId, null)
-									AppResult.Success(Unit)
-								}
-
-								is AppResult.Failure -> {
-									AppResult.Failure(
-										hashedPasswordResult.httpStatusCode,
-										"Failed to hash password. ${hashedPasswordResult.message}"
-									)
-
-								}
-							}
-
-						}
-
-						is AppResult.Failure -> {
-							AppResult.Failure(
-								credentialResult.httpStatusCode, "Credentials not found. ${credentialResult.message}"
-							)
-
-						}
-					}
-				}
-				else {
-					return@withResultTransaction AppResult.Failure(HttpStatusCode.Unauthorized, "Invalid token.")
+				if (decodedToken?.getClaim("typ")?.asString() != TokenType.PASSWORD_RESET.name) {
+					return@withResultTransaction invalidResetToken
 				}
 
+				val subject = decodedToken.subject
+					?: return@withResultTransaction invalidResetToken
+
+				val rawTokenId = decodedToken.id
+					?: return@withResultTransaction invalidResetToken
+
+				val userId: UUID
+				val tokenId: UUID
+				try {
+					userId = UUID.fromString(subject)
+					tokenId = UUID.fromString(rawTokenId)
+				} catch (_: IllegalArgumentException) {
+					return@withResultTransaction invalidResetToken
+				}
+
+				val expiresAtUtc = decodedToken.expiresAt
+					?.toInstant()
+					?.atOffset(ZoneOffset.UTC)
+					?: return@withResultTransaction invalidResetToken
+
+				val validation = validatePassword(newPassword, newPassword)
+				if (validation is AppResult.Failure) {
+					return@withResultTransaction validation
+				}
+
+				val credential = when (
+					val result = authCredentialService.getByUserIdAndType(
+						userId,
+						AuthCredentialType.BASIC
+					)
+				) {
+					is AppResult.Success -> result.data
+					is AppResult.Failure -> return@withResultTransaction AppResult.Failure(
+						result.httpStatusCode,
+						"Credentials not found. ${result.message}"
+					)
+				}
+
+				val passwordHash = when (val result = hashTextBCrypt(newPassword)) {
+					is AppResult.Success -> result.data
+					is AppResult.Failure -> return@withResultTransaction AppResult.Failure(
+						result.httpStatusCode,
+						"Failed to hash password. ${result.message}"
+					)
+				}
+
+				val insertedRows = UsedPasswordResetTokenTable.insertIgnore {
+					it[UsedPasswordResetTokenTable.id] = tokenId
+					it[UsedPasswordResetTokenTable.expiresAt] = expiresAtUtc
+				}.insertedCount
+
+				if (insertedRows != 1) {
+					return@withResultTransaction invalidResetToken
+				}
+
+				val updateResult = authCredentialService.update(
+					AuthCredential(
+						id = credential.id,
+						userId = userId,
+						type = credential.type,
+						passwordHash = passwordHash,
+						createdAt = credential.createdAt,
+						updatedAt = Instant.now()
+					)
+				)
+
+				if (updateResult is AppResult.Failure) {
+					throw ResetFailed(updateResult)
+				}
+
+				val revokeResult = refreshTokenService.revokeAllByUserId(userId, null)
+				if (revokeResult is AppResult.Failure) {
+					throw ResetFailed(revokeResult)
+				}
+
+				AppResult.Success(Unit)
 			}
-			catch (e: Exception) {
-				logger.error("Password reset failed", e)
-				AppResult.Failure(HttpStatusCode.InternalServerError, "Reset failed.")
-			}
+		} catch (e: kotlinx.coroutines.CancellationException) {
+			throw e
+		} catch (e: ResetFailed) {
+			e.failure
+		} catch (e: Exception) {
+			logger.error("Password reset failed", e)
+			AppResult.Failure(HttpStatusCode.InternalServerError, "Reset failed.")
 		}
 	}
 	private fun buildVerificationLink(token: String): String {
