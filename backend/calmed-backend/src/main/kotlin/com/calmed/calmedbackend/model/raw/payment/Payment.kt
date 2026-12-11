@@ -31,7 +31,8 @@ data class Payment(
 	@Serializable(with = InstantSerializer::class)
 	val createdAt: Instant,
 	@Serializable(with = InstantSerializer::class)
-	val updatedAt: Instant
+	val updatedAt: Instant,
+	val appleEnvironment: String? = null
 ) {
 	companion object {
 		fun createNew(
@@ -48,7 +49,8 @@ data class Payment(
 			status: PaymentStatus = PaymentStatus.PENDING,
 			refundedAt: Instant? = null,
 			createdAt: Instant? = null,
-			updatedAt: Instant? = null
+			updatedAt: Instant? = null,
+			appleEnvironment: String? = null
 		): Payment {
 			val now = Instant.now()
 			return Payment(
@@ -66,7 +68,8 @@ data class Payment(
 				status = status,
 				refundedAt = refundedAt,
 				createdAt = createdAt ?: now,
-				updatedAt = updatedAt ?: now
+				updatedAt = updatedAt ?: now,
+				appleEnvironment = appleEnvironment
 			)
 		}
 	}

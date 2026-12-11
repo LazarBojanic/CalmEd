@@ -18,6 +18,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.koin.ktor.ext.inject
+import com.calmed.calmedbackend.service.specification.IPaymentService
 
 fun main(args: Array<String>) {
 	io.ktor.server.netty.EngineMain.main(args)
@@ -34,8 +35,8 @@ suspend fun Application.module() {
 	configureRouting()
 	configureStaticRouting()
 	configureStatusPages()
-
 	configureAppleNonceCleanup()
+	configurePurchaseRefundSync()
 }
 
 private fun Application.configureAppleNonceCleanup() {
@@ -61,6 +62,34 @@ private fun Application.configureAppleNonceCleanup() {
 			}
 
 			delay(60 * 60 * 1000L)
+		}
+	}
+}
+private fun Application.configurePurchaseRefundSync() {
+	val paymentService by inject<IPaymentService>()
+	val logger = log
+
+	val enabled = environment.config
+		.propertyOrNull("payment.refund_sync_enabled")
+		?.getString()
+		?.toBooleanStrictOrNull() ?: false
+
+	if (!enabled) {
+		logger.info("Store refund synchronization is disabled")
+		return
+	}
+
+	launch(Dispatchers.IO) {
+		while (isActive) {
+			try {
+				paymentService.syncStoreRefunds()
+			} catch (e: CancellationException) {
+				throw e
+			} catch (e: Exception) {
+				logger.error("Store refund synchronization failed", e)
+			}
+
+			delay(6 * 60 * 60 * 1000L)
 		}
 	}
 }

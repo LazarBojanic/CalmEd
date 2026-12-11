@@ -13,7 +13,8 @@ data class AppleConfig(
     val iapKeyId: String,
     val iapPrivateKeyPem: String,
     val iapIssuerId: String,
-    val productId: String
+    val productId: String,
+    val appAppleId: Long? = null
 ) {
     companion object {
         fun from(config: ApplicationConfig): AppleConfig {
@@ -37,7 +38,12 @@ data class AppleConfig(
                 iapKeyId = iapKeyId,
                 iapPrivateKeyPem = iapPrivateKeyPem,
                 iapIssuerId = iapIssuerId,
-                productId = productId
+                productId = productId,
+                appAppleId = config.propertyOrNull("apple.iap.app_apple_id")
+                    ?.getString()
+                    ?.trim()
+                    ?.toLong()
+                    ?.takeIf { it > 0 }
             )
         }
     }

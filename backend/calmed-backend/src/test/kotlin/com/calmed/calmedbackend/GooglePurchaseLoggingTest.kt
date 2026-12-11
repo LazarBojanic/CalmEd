@@ -48,6 +48,10 @@ class GooglePurchaseLoggingTest {
         val service = PaymentService(
             userService = mockk(),
             paymentRepository = mockk(),
+            storePurchaseRevocationRepository = mockk {
+                coEvery { lockTransaction(any(), any()) } returns Unit
+                coEvery { isRevoked(any(), any(), any()) } returns false
+            },
             storeEntitlementRepository = mockk {
                 coEvery { findByStoreTransactionId(any(), testToken) } returns mockk {
                     every { userId } returns ownerId

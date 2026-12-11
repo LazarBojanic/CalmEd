@@ -11,8 +11,12 @@ data class GooglePlayConfig(
     val packageName: String,
     val serviceAccountJson: String,
     val productId: String,
-    val devFallbackEnabled: Boolean
-) {
+    val devFallbackEnabled: Boolean,
+    val rtdnEnabled: Boolean = false,
+    val rtdnAudience: String = "",
+    val rtdnServiceAccountEmail: String = "",
+    val rtdnSubscription: String = ""
+){
     companion object {
         private val json = Json { ignoreUnknownKeys = true }
 
@@ -56,7 +60,19 @@ data class GooglePlayConfig(
                 packageName = packageName,
                 serviceAccountJson = serviceAccountJson,
                 productId = productId,
-                devFallbackEnabled = devFallbackEnabled
+                devFallbackEnabled = devFallbackEnabled,
+                rtdnEnabled = config
+                    .propertyOrNull("google_play.rtdn_enabled")
+                    ?.getString()?.toBooleanStrict() ?: false,
+                rtdnAudience = config
+                    .propertyOrNull("google_play.rtdn_audience")
+                    ?.getString()?.trim() ?: "",
+                rtdnServiceAccountEmail = config
+                    .propertyOrNull("google_play.rtdn_service_account_email")
+                    ?.getString()?.trim() ?: "",
+                rtdnSubscription = config
+                    .propertyOrNull("google_play.rtdn_subscription")
+                    ?.getString()?.trim() ?: ""
             )
         }
     }

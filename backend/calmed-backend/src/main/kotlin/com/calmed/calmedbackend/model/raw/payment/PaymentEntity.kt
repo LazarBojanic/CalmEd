@@ -15,6 +15,7 @@ class PaymentEntity(id: EntityID<UUID>) : UUIDEntity(id) {
 	// Apple
 	var appleTransactionId by PaymentTable.appleTransactionId
 	var appleOriginalTransactionId by PaymentTable.appleOriginalTransactionId
+	var appleEnvironment by PaymentTable.appleEnvironment
 	// Stripe
 	var stripePaymentIntentId by PaymentTable.stripePaymentIntentId
 	var stripeCheckoutSessionId by PaymentTable.stripeCheckoutSessionId

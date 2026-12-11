@@ -1,12 +1,13 @@
 package com.calmed.calmedbackend.payment.apple
 
+import com.apple.itunes.storekit.model.Environment
+import com.apple.itunes.storekit.model.ResponseBodyV2DecodedPayload
+import com.apple.itunes.storekit.verification.SignedDataVerifier
 import com.calmed.calmedbackend.util.EcPrivateKeyLoader
 import com.nimbusds.jose.JOSEObjectType
 import com.nimbusds.jose.JWSAlgorithm
 import com.nimbusds.jose.JWSHeader
-import com.nimbusds.jose.crypto.ECDSAVerifier
 import com.nimbusds.jose.crypto.ECDSASigner
-import com.nimbusds.jose.util.Base64 as JoseBase64
 import com.nimbusds.jwt.JWTClaimsSet
 import com.nimbusds.jwt.SignedJWT
 import kotlinx.coroutines.Dispatchers
@@ -15,14 +16,10 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.slf4j.LoggerFactory
-import java.io.ByteArrayInputStream
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
-import java.security.cert.CertificateFactory
-import java.security.cert.X509Certificate
-import java.security.interfaces.ECPublicKey
 import java.time.Instant
 import java.util.Date
 
@@ -33,7 +30,8 @@ data class VerifiedAppleTransaction(
     val productId: String,
     val type: String,
     val environment: String?,
-    val revocationDate: Long?
+    val revocationDate: Long?,
+    val signedDate: Long? = null
 )
 
 
@@ -41,13 +39,55 @@ class AppStoreServerApi(
     private val issuerId: String,
     private val keyId: String,
     private val privateKeyPem: String,
-    private val bundleId: String
+    private val bundleId: String,
+    private val appAppleId: Long?
 ) {
     private val logger = LoggerFactory.getLogger(AppStoreServerApi::class.java)
 
     private val httpClient = HttpClient.newHttpClient()
     private val json = Json { ignoreUnknownKeys = true }
+    private fun createSignedDataVerifier(
+        environment: Environment
+    ): SignedDataVerifier {
+        val appleRootCertificate = requireNotNull(
+            javaClass.getResourceAsStream("/apple/AppleRootCA-G3.cer")
+        ) {
+            "Apple Root CA G3 certificate not found"
+        }
 
+        return appleRootCertificate.use { certificate ->
+            SignedDataVerifier(
+                setOf(certificate),
+                bundleId,
+                appAppleId,
+                environment,
+                true
+            )
+        }
+    }
+    suspend fun verifyNotification(
+        signedPayload: String,
+        environment: Environment
+    ): ResponseBodyV2DecodedPayload? =
+        withContext(Dispatchers.IO) {
+            try {
+                createSignedDataVerifier(environment)
+                    .verifyAndDecodeNotification(signedPayload)
+            } catch (e: Exception) {
+                logger.warn(
+                    "Failed to verify Apple server notification",
+                    e
+                )
+                null
+            }
+        }
+    suspend fun verifyNotificationTransaction(
+        signedTransactionInfo: String,
+        environment: Environment
+    ): VerifiedAppleTransaction? =
+        withContext(Dispatchers.IO) {
+            verifyJws(signedTransactionInfo, environment)
+        }
     private val productionBase = "https://api.storekit.itunes.apple.com"
     private val sandboxBase = "https://api.storekit-sandbox.itunes.apple.com"
 
@@ -58,14 +98,27 @@ class AppStoreServerApi(
             bundleId.isNotBlank() && bundleId != "placeholder"
 
 
-    suspend fun getVerifiedTransaction(transactionId: String): VerifiedAppleTransaction? {
-        require(isConfigured()) { "Apple App Store Server API is not configured" }
+    suspend fun getVerifiedTransaction(
+        transactionId: String
+    ): VerifiedAppleTransaction? {
+        require(isConfigured()) {
+            "Apple App Store Server API is not configured"
+        }
 
-        val jwt = productionGetTransaction(transactionId)
-            ?: sandboxGetTransaction(transactionId)
+        val productionJws = productionGetTransaction(transactionId)
+
+        if (productionJws != null) {
+            return withContext(Dispatchers.IO) {
+                verifyJws(productionJws, Environment.PRODUCTION)
+            }
+        }
+
+        val sandboxJws = sandboxGetTransaction(transactionId)
             ?: return null
 
-        return verifyJws(jwt)
+        return withContext(Dispatchers.IO) {
+            verifyJws(sandboxJws, Environment.SANDBOX)
+        }
     }
 
     private suspend fun productionGetTransaction(transactionId: String): String? =
@@ -96,78 +149,27 @@ class AppStoreServerApi(
         }
     }
 
-    private fun verifyJws(jws: String): VerifiedAppleTransaction? {
+    private fun verifyJws(
+        jws: String,
+        environment: Environment
+    ): VerifiedAppleTransaction? {
         return try {
-            val signedJWT = SignedJWT.parse(jws)
-            val header = signedJWT.header
-            if (header.algorithm != JWSAlgorithm.ES256) {
-                logger.warn("Unexpected Apple JWS algorithm: {}", header.algorithm)
-                return null
-            }
+            val verifier = createSignedDataVerifier(environment)
+            val transaction = verifier.verifyAndDecodeTransaction(jws)
 
-            val certs = parseChain(header) ?: return null
-            if (!verifyChain(certs)) return null
-            val leaf = certs.first()
-
-            val verifier = ECDSAVerifier(leaf.publicKey as ECPublicKey)
-            if (!signedJWT.verify(verifier)) {
-                logger.warn("Apple JWS signature verification failed")
-                return null
-            }
-
-            val claims = signedJWT.jwtClaimsSet
             VerifiedAppleTransaction(
-                transactionId = claims.getStringClaim("transactionId") ?: "",
-                originalTransactionId = claims.getStringClaim("originalTransactionId") ?: "",
-                bundleId = claims.getStringClaim("bundleId") ?: "",
-                productId = claims.getStringClaim("productId") ?: "",
-                type = claims.getStringClaim("type") ?: "",
-                environment = claims.getStringClaim("environment"),
-                revocationDate = (claims.getClaim("revocationDate") as? Number)?.toLong()
+                transactionId = transaction.transactionId ?: "",
+                originalTransactionId = transaction.originalTransactionId ?: "",
+                bundleId = transaction.bundleId ?: "",
+                productId = transaction.productId ?: "",
+                type = transaction.type?.value ?: "",
+                environment = transaction.environment?.value,
+                revocationDate = transaction.revocationDate,
+                signedDate = transaction.signedDate
             )
         } catch (e: Exception) {
             logger.warn("Failed to verify Apple transaction JWS", e)
             null
-        }
-    }
-
-    private fun parseChain(header: JWSHeader): List<X509Certificate>? {
-        val chain: List<JoseBase64> = header.x509CertChain ?: run {
-            logger.warn("Apple JWS header has no x5c certificate chain")
-            return null
-        }
-        if (chain.size < 2) {
-            logger.warn("Apple JWS certificate chain too short")
-            return null
-        }
-        return try {
-            val cf = CertificateFactory.getInstance("X.509")
-            chain.map { cf.generateCertificate(ByteArrayInputStream(it.decode())) as X509Certificate }
-        } catch (e: Exception) {
-            logger.warn("Failed to parse Apple JWS certificate chain", e)
-            null
-        }
-    }
-
-    private fun verifyChain(certs: List<X509Certificate>): Boolean {
-        return try {
-            for (i in 0 until certs.size - 1) {
-                certs[i].verify(certs[i + 1].publicKey)
-            }
-
-            val last = certs.last()
-            val subject = last.subjectX500Principal.name
-            val issuer = last.issuerX500Principal.name
-            val isSelfSignedAppleRoot = subject == issuer && subject.contains("Apple Root CA")
-            val isIssuedByAppleRoot = issuer.contains("Apple Root CA")
-            if (!isSelfSignedAppleRoot && !isIssuedByAppleRoot) {
-                logger.warn("Apple JWS chain does not anchor to an Apple Root CA: subject={} issuer={}", subject, issuer)
-                return false
-            }
-            true
-        } catch (e: Exception) {
-            logger.warn("Apple JWS certificate chain verification failed", e)
-            false
         }
     }
 

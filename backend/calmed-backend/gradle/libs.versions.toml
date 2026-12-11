@@ -17,7 +17,8 @@ junit = "6.1.3"
 mockk = "1.14.11"
 nimbus-jwt = "10.9.1"
 stripe-java = "33.4.1"
-
+appleAppStoreServer = "5.2.0"
+google-api-client = "2.8.1"
 [libraries]
 # Ktor Server
 ktor-server-compression = { group = "io.ktor", name = "ktor-server-compression", version.ref = "ktor" }
@@ -71,9 +72,11 @@ nimbus-jwt = { group = "com.nimbusds", name = "nimbus-jose-jwt", version.ref = "
 auth0-jwt = { group = "com.auth0", name = "java-jwt", version.ref = "java-jwt" }
 auth0-jwks = { group = "com.auth0", name = "jwks-rsa", version.ref = "jwks-rsa" }
 bcrypt = { group = "at.favre.lib", name = "bcrypt", version.ref = "bcrypt" }
+google-api-client = { module = "com.google.api-client:google-api-client", version.ref = "google-api-client" }
 
 # Payments
 stripe-java = { group = "com.stripe", name = "stripe-java", version.ref = "stripe-java"}
+apple-app-store-server = { module = "com.apple.itunes.storekit:app-store-server-library", version.ref = "appleAppStoreServer" }
 
 # Logging
 logback-classic = { group = "ch.qos.logback", name = "logback-classic", version.ref = "logback" }

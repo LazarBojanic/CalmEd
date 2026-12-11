@@ -1,5 +1,7 @@
 package com.calmed.calmedbackend.service.implementation
 
+import com.apple.itunes.storekit.model.Environment
+import com.apple.itunes.storekit.model.NotificationTypeV2
 import com.calmed.calmedbackend.config.AppleConfig
 import com.calmed.calmedbackend.config.GooglePlayConfig
 import com.calmed.calmedbackend.config.PayPalConfig
@@ -39,6 +41,10 @@ import java.net.http.HttpResponse
 import java.time.Instant
 import java.util.Base64
 import java.util.UUID
+import com.calmed.calmedbackend.repository.specification.IStorePurchaseRevocationRepository
+import com.calmed.calmedbackend.payment.google.GoogleRtdnTokenVerifier
+import com.calmed.calmedbackend.payment.google.GooglePubSubEnvelope
+import com.calmed.calmedbackend.payment.google.decodeNotification
 
 class PaymentService(
     private val userService: IUserService,
@@ -47,9 +53,19 @@ class PaymentService(
     private val stripeConfig: StripeConfig,
     private val paypalConfig: PayPalConfig,
     private val googlePlayConfig: GooglePlayConfig,
-    private val appleConfig: AppleConfig
+    private val appleConfig: AppleConfig,
+    private val storePurchaseRevocationRepository: IStorePurchaseRevocationRepository,
+    private val googlePlayDeveloperApi: GooglePlayDeveloperApi =
+        GooglePlayDeveloperApi(googlePlayConfig.serviceAccountJson),
+    private val appStoreServerApi: AppStoreServerApi =
+        AppStoreServerApi(
+            issuerId = appleConfig.iapIssuerId,
+            keyId = appleConfig.iapKeyId,
+            privateKeyPem = appleConfig.iapPrivateKeyPem,
+            bundleId = appleConfig.iosBundleId,
+            appAppleId = appleConfig.appAppleId
+        )
 ) : IPaymentService {
-
     private val logger = LoggerFactory.getLogger(PaymentService::class.java)
 
     private companion object {
@@ -69,19 +85,12 @@ class PaymentService(
 
     private val paypalHttpClient = HttpClient.newHttpClient()
 
-    private val paypalJson = Json {
+    private val paymentJson = Json {
         ignoreUnknownKeys = true
     }
 
-    private val googlePlayDeveloperApi = GooglePlayDeveloperApi(googlePlayConfig.serviceAccountJson)
 
-    private val appStoreServerApi = AppStoreServerApi(
-        issuerId = appleConfig.iapIssuerId,
-        keyId = appleConfig.iapKeyId,
-        privateKeyPem = appleConfig.iapPrivateKeyPem,
-        bundleId = appleConfig.iosBundleId
-    )
-
+    private val googleRtdnTokenVerifier = GoogleRtdnTokenVerifier(googlePlayConfig)
     private suspend fun userHasActivePayment(userId: UUID): Boolean {
         val storeAccess = storeEntitlementRepository.findByUserId(userId).any { it.revokedAt == null }
         if (storeAccess) return true
@@ -118,7 +127,7 @@ class PaymentService(
             ?.status
     }
 
-    private suspend fun grantOrRestoreEntitlement(
+    internal suspend fun grantOrRestoreEntitlement(
         store: StoreEntitlementProvider,
         storeTransactionId: String,
         userId: UUID,
@@ -126,16 +135,47 @@ class PaymentService(
         obfuscatedAccountId: String? = null,
         environment: String? = null
     ): EntitlementGrantResult {
+        storePurchaseRevocationRepository.lockTransaction(
+            store = store,
+            storeTransactionId = storeTransactionId
+        )
         val existing = storeEntitlementRepository.findByStoreTransactionId(
             store,
             storeTransactionId
         )
+        if (store == StoreEntitlementProvider.APPLE) {
+            if (environment !in setOf("Production", "Sandbox")) {
+                return EntitlementGrantResult.OWNERSHIP_UNVERIFIED
+            }
+
+            if (existing != null && existing.environment != environment) {
+                return EntitlementGrantResult.OWNERSHIP_UNVERIFIED
+            }
+        }
 
         if (existing?.userId != null && existing.userId != userId) {
             return EntitlementGrantResult.CONFLICT
         }
+        if (existing?.revokedAt != null) {
+            return EntitlementGrantResult.REVOKED
+        }
+        val revocationEnvironment = when (store) {
+            StoreEntitlementProvider.GOOGLE -> "GooglePlay"
 
-        // Provera prvog povezivanja i obnove posle brisanja CalmEd naloga.
+            StoreEntitlementProvider.APPLE ->
+                environment ?: return EntitlementGrantResult.OWNERSHIP_UNVERIFIED
+        }
+
+        if (storePurchaseRevocationRepository.isRevoked(
+                store = store,
+                storeTransactionId = storeTransactionId,
+                environment = revocationEnvironment
+            )
+        ) {
+            return EntitlementGrantResult.REVOKED
+        }
+
+        // Provera prvog povezivanja i obnove posle brisanja  naloga.
         if (store == StoreEntitlementProvider.GOOGLE && existing?.userId == null) {
             if (obfuscatedAccountId.isNullOrBlank()) {
                 return EntitlementGrantResult.OWNERSHIP_UNVERIFIED
@@ -188,7 +228,7 @@ class PaymentService(
                     EntitlementGrantResult.CONFLICT
 
                 saved.revokedAt != null ->
-                    EntitlementGrantResult.OWNERSHIP_UNVERIFIED
+                    EntitlementGrantResult.REVOKED
 
                 else ->
                     EntitlementGrantResult.GRANTED
@@ -203,7 +243,6 @@ class PaymentService(
                 productId = productId ?: existing.productId,
                 obfuscatedAccountId = obfuscatedAccountId ?: existing.obfuscatedAccountId,
                 environment = environment ?: existing.environment,
-                revokedAt = null,
                 updatedAt = Instant.now()
             )
         )
@@ -215,9 +254,16 @@ class PaymentService(
         }
     }
 
-    private fun isProductAllowed(productId: String): Boolean {
-        val expected = googlePlayConfig.productId.ifBlank { appleConfig.productId }
-        return expected.isBlank() || productId == expected
+    private fun isProductAllowed(
+        productId: String,
+        store: StoreEntitlementProvider
+    ): Boolean {
+        val expected = when (store) {
+            StoreEntitlementProvider.GOOGLE -> googlePlayConfig.productId
+            StoreEntitlementProvider.APPLE -> appleConfig.productId
+        }
+
+        return expected.isNotBlank() && productId == expected
     }
 
     private fun isAllowedRedirectUrl(url: String): Boolean {
@@ -304,7 +350,7 @@ class PaymentService(
             throw IllegalStateException("Failed to get PayPal access token: ${response.body()}")
         }
 
-        val json = paypalJson.parseToJsonElement(response.body()).jsonObject
+        val json = paymentJson.parseToJsonElement(response.body()).jsonObject
         return json["access_token"]?.jsonPrimitive?.content
             ?: throw IllegalStateException("PayPal response missing access_token")
     }
@@ -441,7 +487,7 @@ class PaymentService(
             if (dto.productId.isBlank()) {
                 return AppResult.Failure(HttpStatusCode.BadRequest, "Product ID is required")
             }
-            if (!isProductAllowed(dto.productId)) {
+            if (!isProductAllowed(dto.productId, StoreEntitlementProvider.APPLE)) {
                 logger.warn("Unexpected Apple product '{}' for user {}", dto.productId, userId)
                 return AppResult.Failure(HttpStatusCode.BadRequest, "Unknown product")
             }
@@ -453,39 +499,105 @@ class PaymentService(
             val verified = appStoreServerApi.getVerifiedTransaction(dto.transactionId)
                 ?: return AppResult.Failure(HttpStatusCode.PaymentRequired, "Apple transaction could not be verified")
 
-            if (verified.revocationDate != null) {
-                logger.warn("Apple transaction {} is revoked; rejecting for user {}", verified.transactionId, userId)
-                return AppResult.Failure(HttpStatusCode.PaymentRequired, "This purchase has been refunded or revoked")
-            }
-            if (verified.bundleId.isNotBlank() && appleConfig.iosBundleId.isNotBlank() &&
+
+            if (verified.bundleId.isBlank() ||
                 verified.bundleId != appleConfig.iosBundleId
             ) {
-                logger.warn("Apple transaction bundle mismatch: '{}' vs '{}'", verified.bundleId, appleConfig.iosBundleId)
-                return AppResult.Failure(HttpStatusCode.BadRequest, "Bundle ID mismatch")
+                return AppResult.Failure(
+                    HttpStatusCode.BadRequest,
+                    "Bundle ID mismatch"
+                )
             }
 
-            val entitlementTransactionId = verified.originalTransactionId.ifBlank { verified.transactionId }
+            val appleEnvironment = verified.environment
 
-            val finalProductId = verified.productId.ifBlank { dto.productId }
-            if (!isProductAllowed(finalProductId)) {
+            if (appleEnvironment != Environment.PRODUCTION.value &&
+                appleEnvironment != Environment.SANDBOX.value
+            ) {
+                return AppResult.Failure(
+                    HttpStatusCode.BadRequest,
+                    "Invalid Apple transaction environment"
+                )
+            }
+
+            if (verified.transactionId != dto.transactionId ||
+                verified.originalTransactionId.isBlank()
+            ) {
+                return AppResult.Failure(
+                    HttpStatusCode.BadRequest,
+                    "Invalid Apple transaction identifiers"
+                )
+            }
+
+            val entitlementTransactionId = verified.originalTransactionId
+            val finalProductId = verified.productId
+
+            if (finalProductId.isBlank() || finalProductId != dto.productId) {
+                return AppResult.Failure(
+                    HttpStatusCode.BadRequest,
+                    "Apple product ID mismatch"
+                )
+            }
+            if (!isProductAllowed(finalProductId, StoreEntitlementProvider.APPLE)) {
                 logger.warn("Unexpected Apple product '{}' for user {}", finalProductId, userId)
                 return AppResult.Failure(HttpStatusCode.BadRequest, "Unknown product")
             }
+            if (verified.revocationDate != null) {
+                applyAppleRefund(
+                    originalTransactionId = entitlementTransactionId,
+                    environment = appleEnvironment,
+                    refundedAt = Instant.ofEpochMilli(verified.revocationDate),
+                    eventAt = Instant.ofEpochMilli(verified.revocationDate)
+                )
 
+                logger.info(
+                    "Apple refund or revocation recorded for transaction {}",
+                    entitlementTransactionId
+                )
+
+                return AppResult.Failure(
+                    HttpStatusCode.PaymentRequired,
+                    "This purchase has been refunded or revoked"
+                )
+            }
             val dbResult = withTransaction {
                 val grant = grantOrRestoreEntitlement(
                     store = StoreEntitlementProvider.APPLE,
                     storeTransactionId = entitlementTransactionId,
                     userId = userId,
                     productId = finalProductId,
-                    environment = verified.environment
+                    environment = appleEnvironment
                 )
-                if (grant == EntitlementGrantResult.CONFLICT) {
-                    logger.warn("Apple transaction {} already claimed by another account", entitlementTransactionId)
-                    return@withTransaction AppResult.Failure(HttpStatusCode.Conflict, "This Apple transaction has already been redeemed by another account")
+                when (grant) {
+                    EntitlementGrantResult.REVOKED -> {
+                        return@withTransaction AppResult.Failure(
+                            HttpStatusCode.PaymentRequired,
+                            "This purchase has been refunded or revoked."
+                        )
+                    }
+
+                    EntitlementGrantResult.CONFLICT -> {
+                        return@withTransaction AppResult.Failure(
+                            HttpStatusCode.Conflict,
+                            "This Apple transaction has already been redeemed by another account."
+                        )
+                    }
+
+                    EntitlementGrantResult.OWNERSHIP_UNVERIFIED -> {
+                        return@withTransaction AppResult.Failure(
+                            HttpStatusCode.Forbidden,
+                            "Apple purchase ownership could not be verified."
+                        )
+                    }
+
+                    EntitlementGrantResult.GRANTED,
+                    EntitlementGrantResult.RESTORED -> Unit
                 }
 
-                val existingLedger = paymentRepository.findByAppleOriginalTransactionId(entitlementTransactionId)
+                val existingLedger = paymentRepository.findByAppleOriginalTransactionId(
+                    appleOriginalTransactionId = entitlementTransactionId,
+                    environment = appleEnvironment
+                )
                 if (existingLedger == null) {
                     paymentRepository.create(
                         Payment.createNew(
@@ -493,6 +605,7 @@ class PaymentService(
                             provider = PaymentProvider.APPLE,
                             appleTransactionId = verified.transactionId,
                             appleOriginalTransactionId = entitlementTransactionId,
+                            appleEnvironment = appleEnvironment,
                             status = PaymentStatus.SUCCESSFUL
                         )
                     )
@@ -509,7 +622,544 @@ class PaymentService(
             AppResult.Failure(HttpStatusCode.InternalServerError, "Failed to verify Apple purchase.")
         }
     }
+    internal  suspend fun applyGoogleRefund(
+        purchaseToken: String,
+        refundedAt: Instant
+    ) {
+        require(purchaseToken.isNotBlank())
 
+        withTransaction {
+            storePurchaseRevocationRepository.lockTransaction(
+                store = StoreEntitlementProvider.GOOGLE,
+                storeTransactionId = purchaseToken
+            )
+            val accepted = storePurchaseRevocationRepository.recordRevocation(
+                store = StoreEntitlementProvider.GOOGLE,
+                storeTransactionId = purchaseToken,
+                environment = "GooglePlay",
+                revokedAt = refundedAt
+            )
+
+            if (!accepted) {
+                return@withTransaction
+            }
+
+            storeEntitlementRepository.markRevoked(
+                store = StoreEntitlementProvider.GOOGLE,
+                storeTransactionId = purchaseToken,
+                revokedAt = refundedAt
+            )
+
+            paymentRepository.markGooglePurchaseRefunded(
+                purchaseToken,
+                refundedAt
+            )
+        }
+    }
+    internal suspend fun applyAppleRefund(
+        originalTransactionId: String,
+        environment: String,
+        refundedAt: Instant,
+        eventAt: Instant = refundedAt,
+        checkSyncState: Boolean = false,
+        expectedLastEventAt: Instant? = null
+    ){
+        require(originalTransactionId.isNotBlank())
+        require(environment in setOf("Production", "Sandbox"))
+
+        withTransaction {
+            storePurchaseRevocationRepository.lockTransaction(
+                store = StoreEntitlementProvider.APPLE,
+                storeTransactionId = originalTransactionId
+            )
+            if (checkSyncState) {
+                val currentLastEventAt =
+                    storePurchaseRevocationRepository.findLastEventAt(
+                        store = StoreEntitlementProvider.APPLE,
+                        storeTransactionId = originalTransactionId,
+                        environment = environment
+                    )
+
+                if (currentLastEventAt != expectedLastEventAt) {
+                    logger.info(
+                        "Apple refund sync skipped: purchase state changed during verification"
+                    )
+                    return@withTransaction
+                }
+            }
+            val accepted = storePurchaseRevocationRepository.recordRevocation(
+                store = StoreEntitlementProvider.APPLE,
+                storeTransactionId = originalTransactionId,
+                environment = environment,
+                revokedAt = refundedAt,
+                eventAt = eventAt
+            )
+
+            if (!accepted) {
+                return@withTransaction
+            }
+
+            storeEntitlementRepository.markRevoked(
+                store = StoreEntitlementProvider.APPLE,
+                storeTransactionId = originalTransactionId,
+                revokedAt = refundedAt,
+                environment = environment
+            )
+
+            paymentRepository.markApplePurchaseRefunded(
+                originalTransactionId = originalTransactionId,
+                environment = environment,
+                refundedAt = refundedAt
+            )
+        }
+    }
+    internal suspend fun applyAppleRefundReversal(
+        originalTransactionId: String,
+        environment: String,
+        reversedAt: Instant,
+        checkSyncState: Boolean = false,
+        expectedLastEventAt: Instant? = null
+    ) {
+        require(originalTransactionId.isNotBlank())
+        require(environment in setOf("Production", "Sandbox"))
+
+        withTransaction {
+            storePurchaseRevocationRepository.lockTransaction(
+                store = StoreEntitlementProvider.APPLE,
+                storeTransactionId = originalTransactionId
+            )
+            if (checkSyncState) {
+                val currentLastEventAt =
+                    storePurchaseRevocationRepository.findLastEventAt(
+                        store = StoreEntitlementProvider.APPLE,
+                        storeTransactionId = originalTransactionId,
+                        environment = environment
+                    )
+
+                if (currentLastEventAt != expectedLastEventAt) {
+                    logger.info(
+                        "Apple refund reversal sync skipped: purchase state changed during verification"
+                    )
+                    return@withTransaction
+                }
+            }
+            val accepted =
+                storePurchaseRevocationRepository.recordReversal(
+                    store = StoreEntitlementProvider.APPLE,
+                    storeTransactionId = originalTransactionId,
+                    environment = environment,
+                    reversedAt = reversedAt
+                )
+
+            if (!accepted) {
+                return@withTransaction
+            }
+
+            storeEntitlementRepository.markAppleRevocationReversed(
+                storeTransactionId = originalTransactionId,
+                environment = environment
+            )
+
+            paymentRepository.markApplePurchaseRefundReversed(
+                originalTransactionId = originalTransactionId,
+                environment = environment
+            )
+        }
+    }
+    private suspend fun syncAppleRefund(payment: Payment) {
+        val transactionId = payment.appleTransactionId
+        val originalTransactionId = payment.appleOriginalTransactionId
+        val environment = payment.appleEnvironment ?: return
+
+        if (
+            transactionId.isNullOrBlank() ||
+            originalTransactionId.isNullOrBlank() ||
+            environment !in setOf("Production", "Sandbox")
+        ) {
+            logger.warn(
+                "Apple refund sync skipped: missing or invalid identifiers for payment {}",
+                payment.id
+            )
+            return
+        }
+        val lastEventBeforeSync = withTransaction {
+            storePurchaseRevocationRepository.findLastEventAt(
+                store = StoreEntitlementProvider.APPLE,
+                storeTransactionId = originalTransactionId,
+                environment = environment
+            )
+        }
+        val verified = appStoreServerApi.getVerifiedTransaction(transactionId)
+            ?: throw java.io.IOException(
+                "Apple transaction verification unavailable"
+            )
+
+        if (
+            verified.transactionId != transactionId ||
+            verified.originalTransactionId != originalTransactionId ||
+            verified.environment != environment ||
+            verified.bundleId != appleConfig.iosBundleId ||
+            !isProductAllowed(
+                verified.productId,
+                StoreEntitlementProvider.APPLE
+            )
+        ) {
+            logger.warn(
+                "Apple refund sync: transaction mismatch for payment {}",
+                payment.id
+            )
+            return
+        }
+
+        val revocationDate = verified.revocationDate
+
+        if (revocationDate == null) {
+            if (payment.refundedAt != null) {
+                val signedDate = verified.signedDate
+
+                if (signedDate == null || signedDate <= 0) {
+                    logger.warn(
+                        "Apple refund reversal sync: missing signed date for payment {}",
+                        payment.id
+                    )
+                    return
+                }
+
+                applyAppleRefundReversal(
+                    originalTransactionId = originalTransactionId,
+                    environment = environment,
+                    reversedAt = Instant.ofEpochMilli(signedDate),
+                    checkSyncState = true,
+                    expectedLastEventAt = lastEventBeforeSync
+                )
+            }
+
+            return
+        }
+
+        applyAppleRefund(
+            originalTransactionId = originalTransactionId,
+            environment = environment,
+            refundedAt = Instant.ofEpochMilli(revocationDate),
+            eventAt = Instant.ofEpochMilli(revocationDate),
+            checkSyncState = true,
+            expectedLastEventAt = lastEventBeforeSync
+        )
+
+        logger.info(
+            "Apple refund synchronized for payment {}",
+            payment.id
+        )
+    }
+    private suspend fun syncGoogleRefund(payment: Payment) {
+        val purchaseToken = payment.googlePurchaseToken
+        val orderId = payment.googleOrderId
+
+        if (purchaseToken.isNullOrBlank() || orderId.isNullOrBlank()) {
+            logger.warn(
+                "Google refund sync skipped: missing identifiers for payment {}",
+                payment.id
+            )
+            return
+        }
+
+        val confirmed =
+            googlePlayDeveloperApi.confirmsRefundedOrCancelledPurchase(
+                packageName = googlePlayConfig.packageName,
+                purchaseToken = purchaseToken,
+                expectedOrderId = orderId,
+                expectedProductId = googlePlayConfig.productId
+            )
+
+        if (confirmed) {
+            applyGoogleRefund(
+                purchaseToken = purchaseToken,
+                refundedAt = Instant.now()
+            )
+
+            logger.info(
+                "Google refund synchronized for payment {}",
+                payment.id
+            )
+        }
+    }
+    override suspend fun syncStoreRefunds() {
+        val payments = withTransaction {
+            paymentRepository.findActiveStorePaymentsForSync()
+        }
+
+        logger.info(
+            "Store refund sync started: {} purchases",
+            payments.size
+        )
+
+        for (payment in payments) {
+            try {
+                when (payment.provider) {
+                    PaymentProvider.GOOGLE -> {
+                        syncGoogleRefund(payment)
+                    }
+
+                    PaymentProvider.APPLE -> {
+                        syncAppleRefund(payment)
+                    }
+
+                    else -> Unit
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.warn(
+                    "Store refund sync failed for payment {} ({})",
+                    payment.id,
+                    e.javaClass.simpleName
+                )
+            }
+        }
+
+        logger.info("Store refund sync completed")
+    }
+    override suspend fun processGoogleNotification(payload: String): AppResult<Unit> {
+        val notification = try {
+            val envelope = paymentJson.decodeFromString<GooglePubSubEnvelope>(payload)
+            envelope.decodeNotification(googlePlayConfig)
+        } catch (e: IllegalArgumentException) {
+            return AppResult.Failure(
+                HttpStatusCode.BadRequest,
+                "Invalid Google notification"
+            )
+        } catch (e: java.nio.charset.CharacterCodingException) {
+            return AppResult.Failure(
+                HttpStatusCode.BadRequest,
+                "Invalid Google notification encoding"
+            )
+        }
+
+        val purchase = notification.voidedPurchaseNotification
+            ?: return AppResult.Success(Unit)
+
+        if (!purchase.isFullOneTimeRefund) {
+            return AppResult.Success(Unit)
+        }
+
+        val eventTimeMillis = notification.eventTimeMillis.toLongOrNull()
+        if (eventTimeMillis == null || eventTimeMillis <= 0) {
+            return AppResult.Failure(
+                HttpStatusCode.BadRequest,
+                "Invalid Google notification event time"
+            )
+        }
+
+        val confirmed = try {
+            googlePlayDeveloperApi.confirmsRefundedOrCancelledPurchase(
+                packageName = googlePlayConfig.packageName,
+                purchaseToken = purchase.purchaseToken,
+                expectedOrderId = purchase.orderId,
+                expectedProductId = googlePlayConfig.productId
+            )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.warn("Google Play refund lookup failed ({})", e.javaClass.simpleName)
+            return AppResult.Failure(
+                HttpStatusCode.ServiceUnavailable,
+                "Google Play purchase verification unavailable"
+            )
+        }
+
+        if (!confirmed) {
+            return AppResult.Failure(
+                HttpStatusCode.ServiceUnavailable,
+                "Google Play refund could not yet be confirmed"
+            )
+        }
+
+        applyGoogleRefund(
+            purchaseToken = purchase.purchaseToken,
+            refundedAt = Instant.ofEpochMilli(eventTimeMillis)
+        )
+
+        return AppResult.Success(Unit)
+    }
+    override suspend fun authenticateGoogleNotification(
+        authorizationHeader: String?
+    ): AppResult<Unit> {
+        if (!googlePlayConfig.rtdnEnabled) {
+            return AppResult.Failure(HttpStatusCode.NotFound, "Google RTDN is disabled")
+        }
+
+        if (googlePlayConfig.rtdnAudience.isBlank() ||
+            googlePlayConfig.rtdnServiceAccountEmail.isBlank() ||
+            googlePlayConfig.rtdnSubscription.isBlank()
+        ) {
+            return AppResult.Failure(
+                HttpStatusCode.ServiceUnavailable,
+                "Google RTDN configuration is incomplete"
+            )
+        }
+
+        val header = authorizationHeader.orEmpty()
+        val unauthorized = AppResult.Failure(
+            HttpStatusCode.Unauthorized,
+            "Invalid Google notification credentials"
+        )
+
+        if (!header.startsWith("Bearer ", ignoreCase = true)) return unauthorized
+
+        val token = header.substringAfter(' ').trim()
+        if (token.isEmpty() || token.any { it.isWhitespace() }) return unauthorized
+
+        return try {
+            if (googleRtdnTokenVerifier.verify(token)) {
+                AppResult.Success(Unit)
+            } else {
+                unauthorized
+            }
+        } catch (e: java.io.IOException) {
+            logger.warn("Google RTDN verification unavailable ({})", e.javaClass.simpleName)
+            AppResult.Failure(
+                HttpStatusCode.ServiceUnavailable,
+                "Google notification verification unavailable"
+            )
+        } catch (e: java.security.GeneralSecurityException) {
+            logger.warn("Google RTDN verification failed ({})", e.javaClass.simpleName)
+            AppResult.Failure(
+                HttpStatusCode.ServiceUnavailable,
+                "Google notification verification unavailable"
+            )
+        }
+    }
+    override suspend fun processAppleNotification(
+        signedPayload: String,
+        environment: Environment
+    ): Boolean {
+        val notification = appStoreServerApi.verifyNotification(
+            signedPayload,
+            environment
+        ) ?: return false
+
+        when (notification.notificationType) {
+            NotificationTypeV2.REFUND_REVERSED -> {
+                val signedTransactionInfo =
+                    notification.data?.signedTransactionInfo
+                        ?: return false
+
+                val transaction =
+                    appStoreServerApi.verifyNotificationTransaction(
+                        signedTransactionInfo,
+                        environment
+                    ) ?: return false
+
+                if (transaction.bundleId != appleConfig.iosBundleId ||
+                    transaction.environment != environment.value ||
+                    transaction.transactionId.isBlank() ||
+                    transaction.originalTransactionId.isBlank()
+                ) {
+                    return false
+                }
+
+                if (!isProductAllowed(
+                        transaction.productId,
+                        StoreEntitlementProvider.APPLE
+                    )
+                ) {
+                    return false
+                }
+
+                val verified =
+                    appStoreServerApi.getVerifiedTransaction(
+                        transaction.transactionId
+                    ) ?: return false
+
+                if (verified.transactionId != transaction.transactionId ||
+                    verified.originalTransactionId != transaction.originalTransactionId ||
+                    verified.bundleId != appleConfig.iosBundleId ||
+                    verified.productId != transaction.productId ||
+                    verified.environment != environment.value
+                ) {
+                    return false
+                }
+
+                if (verified.revocationDate != null) {
+                    return false
+                }
+
+                val signedDate = notification.signedDate ?: return false
+
+                if (signedDate <= 0) {
+                    return false
+                }
+
+                applyAppleRefundReversal(
+                    originalTransactionId = transaction.originalTransactionId,
+                    environment = environment.value,
+                    reversedAt = Instant.ofEpochMilli(signedDate)
+                )
+
+                logger.info(
+                    "Apple refund reversal processed for transaction {}",
+                    transaction.originalTransactionId
+                )
+            }
+            NotificationTypeV2.REFUND,
+            NotificationTypeV2.REVOKE -> {
+                val signedTransactionInfo =
+                    notification.data?.signedTransactionInfo
+                        ?: return false
+
+                val transaction =
+                    appStoreServerApi.verifyNotificationTransaction(
+                        signedTransactionInfo,
+                        environment
+                    ) ?: return false
+
+                if (transaction.bundleId != appleConfig.iosBundleId) {
+                    return false
+                }
+
+                if (!isProductAllowed(transaction.productId, StoreEntitlementProvider.APPLE)) {
+                    return false
+                }
+
+                val originalTransactionId =
+                    transaction.originalTransactionId.ifBlank {
+                        transaction.transactionId
+                    }
+
+                if (originalTransactionId.isBlank()) {
+                    return false
+                }
+
+                val revocationDate =
+                    transaction.revocationDate ?: return false
+                val signedDate = notification.signedDate ?: return false
+
+                if (signedDate <= 0 || revocationDate <= 0) {
+                    return false
+                }
+                applyAppleRefund(
+                    originalTransactionId = originalTransactionId,
+                    environment = environment.value,
+                    refundedAt = Instant.ofEpochMilli(revocationDate),
+                    eventAt = Instant.ofEpochMilli(signedDate)
+                )
+
+                logger.info(
+                    "Apple refund/revocation processed for transaction {}",
+                    originalTransactionId
+                )
+            }
+
+            else -> {
+                logger.info(
+                    "Apple notification received: {}",
+                    notification.notificationType
+                )
+            }
+        }
+
+        return true
+    }
     override suspend fun verifyGooglePurchase(userId: UUID, dto: VerifyGoogleReceiptDto): AppResult<PaymentStatusDto> {
         return try {
             var productId = dto.productId
@@ -529,7 +1179,7 @@ class PaymentService(
             if (productId.isBlank()) {
                 return AppResult.Failure(HttpStatusCode.BadRequest, "Product ID is required")
             }
-            if (!isProductAllowed(productId)) {
+            if (!isProductAllowed(productId, StoreEntitlementProvider.GOOGLE)) {
                 logger.warn("Unexpected Google product '{}' for user {}", productId, userId)
                 return AppResult.Failure(HttpStatusCode.BadRequest, "Unknown product")
             }
@@ -560,7 +1210,15 @@ class PaymentService(
 
             when {
                 serverPurchase != null && serverPurchase.purchaseState == 0 -> {
-                    orderId = serverPurchase.orderId ?: dto.orderId
+                    orderId = serverPurchase.orderId
+
+                    if (orderId.isNullOrBlank()) {
+                        return AppResult.Failure(
+                            HttpStatusCode.ServiceUnavailable,
+                            "Google Play did not return a valid order ID."
+                        )
+                    }
+
                     obfuscatedAccountId = serverPurchase.obfuscatedExternalAccountId
 
                     val obfuscated = serverPurchase.obfuscatedExternalAccountId
@@ -572,8 +1230,23 @@ class PaymentService(
                     }
                 }
                 serverPurchase != null -> {
-                    logger.warn("Google purchase state {} for user {} (not purchased)", serverPurchase.purchaseState, userId)
-                    return AppResult.Failure(HttpStatusCode.PaymentRequired, "Google purchase is not in a purchased state")
+                    if (serverPurchase.purchaseState == 1) {
+                        applyGoogleRefund(
+                            purchaseToken = purchaseToken,
+                            refundedAt = Instant.now()
+                        )
+                    }
+
+                    logger.warn(
+                        "Google purchase state {} for user {} (not purchased)",
+                        serverPurchase.purchaseState,
+                        userId
+                    )
+
+                    return AppResult.Failure(
+                        HttpStatusCode.PaymentRequired,
+                        "Google purchase is not in a purchased state"
+                    )
                 }
                 googlePlayConfig.devFallbackEnabled && looksLikeValidGooglePurchase(purchaseToken) -> {
                     logger.warn("DEV-ONLY: granting Google entitlement without Play API validation for user {} (product '{}')", userId, productId)
@@ -599,6 +1272,12 @@ class PaymentService(
                     return@withTransaction AppResult.Failure(
                         HttpStatusCode.Forbidden,
                         "Could not verify ownership of this Google Play purchase."
+                    )
+                }
+                if (grant == EntitlementGrantResult.REVOKED) {
+                    return@withTransaction AppResult.Failure(
+                        HttpStatusCode.PaymentRequired,
+                        "This purchase has been refunded or revoked."
                     )
                 }
                 if (grant == EntitlementGrantResult.CONFLICT) {
@@ -728,7 +1407,7 @@ class PaymentService(
             val response = withContext(Dispatchers.IO) {
 	            paypalHttpClient.send(request, HttpResponse.BodyHandlers.ofString())
             }
-            val json = paypalJson.parseToJsonElement(response.body()).jsonObject
+            val json = paymentJson.parseToJsonElement(response.body()).jsonObject
             val orderId = json["id"]?.jsonPrimitive?.content ?: ""
 
             AppResult.Success(PayPalOrderResponseDto(orderId))
@@ -751,7 +1430,7 @@ class PaymentService(
             val response = withContext(Dispatchers.IO) {
 	            paypalHttpClient.send(request, HttpResponse.BodyHandlers.ofString())
             }
-            val json = paypalJson.parseToJsonElement(response.body()).jsonObject
+            val json = paymentJson.parseToJsonElement(response.body()).jsonObject
             val status = json["status"]?.jsonPrimitive?.content
             val successful = status == "COMPLETED"
 

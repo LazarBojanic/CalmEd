@@ -10,8 +10,11 @@ import com.calmed.calmedbackend.model.toRaw
 import com.calmed.calmedbackend.repository.specification.IStoreEntitlementRepository
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.isNotNull
 import java.util.UUID
 import org.jetbrains.exposed.v1.jdbc.insertIgnore
+import org.jetbrains.exposed.v1.core.isNull
+import org.jetbrains.exposed.v1.jdbc.update
 
 class StoreEntitlementRepository : IStoreEntitlementRepository {
 
@@ -38,7 +41,23 @@ class StoreEntitlementRepository : IStoreEntitlementRepository {
             .firstOrNull()
             ?.toRaw()
     }
+    override suspend fun findAppleByTransactionIdAndEnvironment(
+        storeTransactionId: String,
+        environment: String
+    ): StoreEntitlement? {
+        require(storeTransactionId.isNotBlank())
+        require(environment in setOf("Production", "Sandbox"))
 
+        return StoreEntitlementEntity
+            .find {
+                (StoreEntitlementTable.store eq StoreEntitlementProvider.APPLE) and
+                        (StoreEntitlementTable.storeTransactionId eq storeTransactionId) and
+                        (StoreEntitlementTable.environment eq environment)
+            }
+            .forUpdate()
+            .firstOrNull()
+            ?.toRaw()
+    }
     override suspend fun create(entitlement: StoreEntitlement): StoreEntitlement? {
         return StoreEntitlementEntity.new(entitlement.id) {
             setFrom(entitlement, MapMode.CREATE)
@@ -80,5 +99,53 @@ class StoreEntitlementRepository : IStoreEntitlementRepository {
             }
         }
         return updated
+    }
+    override suspend fun markRevoked(
+        store: StoreEntitlementProvider,
+        storeTransactionId: String,
+        revokedAt: java.time.Instant,
+        environment: String?
+    ): Int {
+        require(storeTransactionId.isNotBlank())
+
+        if (store == StoreEntitlementProvider.APPLE) {
+            require(environment in setOf("Production", "Sandbox"))
+        }
+
+        return StoreEntitlementTable.update({
+            val condition =
+                (StoreEntitlementTable.store eq store) and
+                        (StoreEntitlementTable.storeTransactionId eq storeTransactionId) and
+                        StoreEntitlementTable.revokedAt.isNull()
+
+            if (store == StoreEntitlementProvider.APPLE) {
+                condition and
+                        (StoreEntitlementTable.environment eq environment)
+            } else {
+                condition
+            }
+        }) {
+            it[StoreEntitlementTable.revokedAt] = revokedAt
+            it[StoreEntitlementTable.updatedAt] = java.time.Instant.now()
+        }
+    }
+    override suspend fun markAppleRevocationReversed(
+        storeTransactionId: String,
+        environment: String
+    ): Int {
+        require(storeTransactionId.isNotBlank())
+        require(environment in setOf("Production", "Sandbox"))
+
+        return StoreEntitlementTable.update({
+            (StoreEntitlementTable.store eq
+                    StoreEntitlementProvider.APPLE) and
+                    (StoreEntitlementTable.storeTransactionId eq
+                            storeTransactionId) and
+                    (StoreEntitlementTable.environment eq environment) and
+                    StoreEntitlementTable.revokedAt.isNotNull()
+        }) {
+            it[StoreEntitlementTable.revokedAt] = null
+            it[StoreEntitlementTable.updatedAt] = java.time.Instant.now()
+        }
     }
 }

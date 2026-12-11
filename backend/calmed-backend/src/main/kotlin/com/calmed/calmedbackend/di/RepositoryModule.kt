@@ -21,7 +21,8 @@ import com.calmed.calmedbackend.repository.specification.IUserExerciseProgressRe
 import com.calmed.calmedbackend.repository.specification.IStoreEntitlementRepository
 import com.calmed.calmedbackend.repository.specification.IExerciseGroupRepository
 import org.koin.dsl.module
-
+import com.calmed.calmedbackend.repository.implementation.StorePurchaseRevocationRepository
+import com.calmed.calmedbackend.repository.specification.IStorePurchaseRevocationRepository
 val repositoryModule = module {
 	single<IUserRepository> { UserRepository() }
 	single<IPaymentRepository> { PaymentRepository() }
@@ -32,6 +33,9 @@ val repositoryModule = module {
 	single<IUserProgramRepository> { UserProgramRepository() }
 	single<IUserExerciseProgressRepository> { UserExerciseProgressRepository() }
 	single<IStoreEntitlementRepository> { StoreEntitlementRepository() }
+	single<IStorePurchaseRevocationRepository> {
+		StorePurchaseRevocationRepository()
+	}
 	single<IExerciseGroupRepository> { ExerciseGroupRepository() }
 
 

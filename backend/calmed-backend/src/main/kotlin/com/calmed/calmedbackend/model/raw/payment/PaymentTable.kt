@@ -16,6 +16,7 @@ object PaymentTable : UUIDTable(name = "payment") {
 	// Apple
 	val appleTransactionId = varchar("apple_transaction_id", 500).nullable()
 	val appleOriginalTransactionId = varchar("apple_original_transaction_id", 500).nullable()
+	val appleEnvironment = varchar("apple_environment", 32).nullable()
 	// Stripe
 	val stripePaymentIntentId = varchar("stripe_payment_intent_id", 500).nullable()
 	val stripeCheckoutSessionId = varchar("stripe_checkout_session_id", 500).nullable()

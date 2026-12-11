@@ -65,6 +65,7 @@ fun PaymentEntity.toRaw(): Payment {
 		googleOrderId = this.googleOrderId,
 		appleTransactionId = this.appleTransactionId,
 		appleOriginalTransactionId = this.appleOriginalTransactionId,
+		appleEnvironment = this.appleEnvironment,
 		stripePaymentIntentId = this.stripePaymentIntentId,
 		stripeCheckoutSessionId = this.stripeCheckoutSessionId,
 		paypalOrderId = this.paypalOrderId,
@@ -218,6 +219,7 @@ fun PaymentEntity.setFrom(d: Payment, mapMode: MapMode) {
 	googleOrderId = d.googleOrderId
 	appleTransactionId = d.appleTransactionId
 	appleOriginalTransactionId = d.appleOriginalTransactionId
+	appleEnvironment = d.appleEnvironment
 	stripePaymentIntentId = d.stripePaymentIntentId
 	stripeCheckoutSessionId = d.stripeCheckoutSessionId
 	paypalOrderId = d.paypalOrderId

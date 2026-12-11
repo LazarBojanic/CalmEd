@@ -4,5 +4,6 @@ internal enum class EntitlementGrantResult {
     GRANTED,
     RESTORED,
     CONFLICT,
-    OWNERSHIP_UNVERIFIED
+    OWNERSHIP_UNVERIFIED,
+    REVOKED
 }

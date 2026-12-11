@@ -19,6 +19,5 @@ object StoreEntitlementTable : UUIDTable(name = "store_entitlement") {
 
     init {
         uniqueIndex(store, storeTransactionId)
-        uniqueIndex(store, userId)
     }
 }

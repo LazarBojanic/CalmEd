@@ -1,5 +1,6 @@
 package com.calmed.calmedbackend.service.specification
 
+import com.apple.itunes.storekit.model.Environment
 import com.calmed.calmedbackend.model.AppResult
 import com.calmed.calmedbackend.model.dto.request.*
 import com.calmed.calmedbackend.model.dto.response.*
@@ -19,4 +20,13 @@ interface IPaymentService {
     suspend fun getAll(): AppResult<List<Payment>>
     suspend fun getById(id: UUID): AppResult<Payment>
     suspend fun getByUserId(userId: UUID): AppResult<List<Payment>>
+    suspend fun processAppleNotification(
+        signedPayload: String,
+        environment: Environment
+    ): Boolean
+    suspend fun authenticateGoogleNotification(
+        authorizationHeader: String?
+    ): AppResult<Unit>
+    suspend fun processGoogleNotification(payload: String): AppResult<Unit>
+    suspend fun syncStoreRefunds()
 }

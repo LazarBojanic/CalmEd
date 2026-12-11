@@ -82,7 +82,9 @@ val serviceModule = module {
 		)
 	}
 	single<IHomeService> { HomeService(get(), get(), get()) }
-	single<IPaymentService> { PaymentService(get(), get(), get(), get(), get(), get(), get()) }
+	single<IPaymentService> {
+		PaymentService(get(), get(), get(), get(), get(), get(), get(), get())
+	}
 	single<IAccountDeletionService> { AccountDeletionService(get(), get(), get(), get(), get(), get(), get()) }
 	single<IExerciseGroupService> { ExerciseGroupService(get()) }
 

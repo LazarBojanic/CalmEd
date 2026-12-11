@@ -23,13 +23,15 @@ import java.security.spec.PKCS8EncodedKeySpec
 import java.time.Instant
 import java.util.Base64
 import java.util.Date
-
+import kotlinx.serialization.json.jsonArray
 
 class GooglePlayDeveloperApi(private val serviceAccountJson: String) {
 
     private val logger = LoggerFactory.getLogger(GooglePlayDeveloperApi::class.java)
 
-    private val httpClient = HttpClient.newHttpClient()
+    private val httpClient = HttpClient.newBuilder()
+        .connectTimeout(java.time.Duration.ofSeconds(10))
+        .build()
     private val json = Json { ignoreUnknownKeys = true }
 
     @Volatile
@@ -70,6 +72,7 @@ class GooglePlayDeveloperApi(private val serviceAccountJson: String) {
             val request = HttpRequest.newBuilder()
                 .uri(URI.create(url))
                 .header("Authorization", "Bearer $accessToken")
+                .timeout(java.time.Duration.ofSeconds(15))
                 .GET()
                 .build()
 
@@ -103,6 +106,159 @@ class GooglePlayDeveloperApi(private val serviceAccountJson: String) {
             )
         }
     }
+    suspend fun confirmsRefundedOrCancelledPurchase(
+        packageName: String,
+        purchaseToken: String,
+        expectedOrderId: String,
+        expectedProductId: String
+    ): Boolean {
+        val orderRefunded = try {
+            confirmsRefundedOrder(
+                packageName = packageName,
+                purchaseToken = purchaseToken,
+                expectedOrderId = expectedOrderId,
+                expectedProductId = expectedProductId
+            )
+        } catch (e: java.io.IOException) {
+            logger.warn(
+                "Google Orders API unavailable; checking purchase status"
+            )
+
+            val cancelled = confirmsCancelledPurchase(
+                packageName = packageName,
+                purchaseToken = purchaseToken,
+                expectedOrderId = expectedOrderId,
+                expectedProductId = expectedProductId
+            )
+
+            if (cancelled) return true
+
+            throw e
+        }
+
+        if (orderRefunded) return true
+
+        return confirmsCancelledPurchase(
+            packageName = packageName,
+            purchaseToken = purchaseToken,
+            expectedOrderId = expectedOrderId,
+            expectedProductId = expectedProductId
+        )
+    }
+    suspend fun confirmsRefundedOrder(
+        packageName: String,
+        purchaseToken: String,
+        expectedOrderId: String,
+        expectedProductId: String
+    ): Boolean {
+        require(packageName.isNotBlank())
+        require(purchaseToken.isNotBlank())
+        require(expectedOrderId.isNotBlank())
+        require(expectedProductId.isNotBlank())
+
+        check(isConfigured()) {
+            "Google Play service account is not configured"
+        }
+
+        val encodedPackage = URLEncoder.encode(
+            packageName, Charsets.UTF_8
+        ).replace("+", "%20")
+
+        val encodedOrderId = URLEncoder.encode(
+            expectedOrderId, Charsets.UTF_8
+        ).replace("+", "%20")
+
+        val uri = URI.create(
+            "https://androidpublisher.googleapis.com/androidpublisher/v3/" +
+                    "applications/$encodedPackage/orders/$encodedOrderId"
+        )
+
+        val accessToken = getAccessToken()
+
+        val request = HttpRequest.newBuilder(uri)
+            .header("Authorization", "Bearer $accessToken")
+            .timeout(java.time.Duration.ofSeconds(15))
+            .GET()
+            .build()
+
+        return withContext(Dispatchers.IO) {
+            val response = httpClient.send(
+                request,
+                HttpResponse.BodyHandlers.ofString()
+            )
+
+            if (response.statusCode() != 200) {
+                throw java.io.IOException(
+                    "Google Play order lookup returned HTTP ${response.statusCode()}"
+                )
+            }
+
+            val order = json.parseToJsonElement(
+                response.body()
+            ).jsonObject
+
+            val state = order["state"]?.jsonPrimitive?.content
+            val orderId = order["orderId"]?.jsonPrimitive?.content
+            val token = order["purchaseToken"]?.jsonPrimitive?.content
+
+            val matchesProduct = order["lineItems"]?.jsonArray?.any { item ->
+                item.jsonObject["productId"]?.jsonPrimitive?.content ==
+                        expectedProductId
+            } == true
+
+            state == "REFUNDED" &&
+                    orderId == expectedOrderId &&
+                    token == purchaseToken &&
+                    matchesProduct
+        }
+    }
+    suspend fun confirmsCancelledPurchase(
+        packageName: String,
+        purchaseToken: String,
+        expectedOrderId: String,
+        expectedProductId: String
+    ): Boolean {
+        require(packageName.isNotBlank())
+        require(purchaseToken.isNotBlank())
+        require(expectedOrderId.isNotBlank())
+        require(expectedProductId.isNotBlank())
+        check(isConfigured()) { "Google Play service account is not configured" }
+
+        val encodedPackage = URLEncoder.encode(packageName, Charsets.UTF_8)
+            .replace("+", "%20")
+        val encodedToken = URLEncoder.encode(purchaseToken, Charsets.UTF_8)
+            .replace("+", "%20")
+        val uri = URI.create(
+            "https://androidpublisher.googleapis.com/androidpublisher/v3/" +
+                    "applications/$encodedPackage/purchases/productsv2/tokens/$encodedToken"
+        )
+
+        val accessToken = getAccessToken()
+        val request = HttpRequest.newBuilder(uri)
+            .header("Authorization", "Bearer $accessToken")
+            .timeout(java.time.Duration.ofSeconds(15))
+            .GET()
+            .build()
+
+        return withContext(Dispatchers.IO) {
+            val response = httpClient.send(request, HttpResponse.BodyHandlers.ofString())
+            if (response.statusCode() != 200) {
+                throw java.io.IOException(
+                    "Google Play purchase lookup returned HTTP ${response.statusCode()}"
+                )
+            }
+
+            val purchase = json.parseToJsonElement(response.body()).jsonObject
+            val state = purchase["purchaseStateContext"]?.jsonObject
+                ?.get("purchaseState")?.jsonPrimitive?.content
+            val orderId = purchase["orderId"]?.jsonPrimitive?.content
+            val matchesProduct = purchase["productLineItem"]?.jsonArray?.any { item ->
+                item.jsonObject["productId"]?.jsonPrimitive?.content == expectedProductId
+            } == true
+
+            state == "CANCELLED" && orderId == expectedOrderId && matchesProduct
+        }
+    }
 
     private suspend fun getAccessToken(): String {
         val now = Instant.now()
@@ -123,12 +279,15 @@ class GooglePlayDeveloperApi(private val serviceAccountJson: String) {
             val request = HttpRequest.newBuilder()
                 .uri(URI.create(tokenUri))
                 .header("Content-Type", "application/x-www-form-urlencoded")
+                .timeout(java.time.Duration.ofSeconds(15))
                 .POST(HttpRequest.BodyPublishers.ofString(form))
                 .build()
 
             val response = httpClient.send(request, HttpResponse.BodyHandlers.ofString())
             if (response.statusCode() !in 200..299) {
-                error("Failed to obtain Google Play access token (${response.statusCode()}): ${response.body()}")
+                throw java.io.IOException(
+                    "Failed to obtain Google Play access token (HTTP ${response.statusCode()})"
+                )
             }
             val obj = json.parseToJsonElement(response.body()).jsonObject
             val accessToken = obj["access_token"]?.jsonPrimitive?.content

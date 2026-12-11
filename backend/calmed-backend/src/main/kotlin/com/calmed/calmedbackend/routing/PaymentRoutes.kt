@@ -21,7 +21,14 @@ import org.koin.ktor.ext.inject
 import org.slf4j.LoggerFactory
 import java.util.UUID
 import com.calmed.calmedbackend.model.dto.request.CapturePayPalOrderDto
+import com.apple.itunes.storekit.model.Environment
+import kotlinx.serialization.Serializable
 
+
+@Serializable
+private data class AppleNotificationRequest(
+    val signedPayload: String
+)
 private val paymentLogger = LoggerFactory.getLogger("com.calmed.calmedbackend.routing.PaymentRoutes")
 
 fun Route.paymentRoutes() {
@@ -45,6 +52,61 @@ fun Route.paymentRoutes() {
                     paymentLogger.warn("Stripe webhook processing failed: {}", res.message)
                     throw BusinessException(res.httpStatusCode, res.message)
                 }
+            }
+        }
+        post("/google/notifications") {
+            val auth = paymentService.authenticateGoogleNotification(
+                authorizationHeader = call.request.headers["Authorization"]
+            )
+
+            if (auth is AppResult.Failure) {
+                call.respond(auth.httpStatusCode)
+                return@post
+            }
+
+            val payload = call.receiveText()
+            when (val result = paymentService.processGoogleNotification(payload)) {
+                is AppResult.Success -> call.respond(HttpStatusCode.NoContent)
+                is AppResult.Failure -> call.respond(result.httpStatusCode)
+            }
+        }
+        post("/apple/notifications/production") {
+            val dto = call.receive<AppleNotificationRequest>()
+
+            if (dto.signedPayload.isBlank()) {
+                call.respond(HttpStatusCode.BadRequest)
+                return@post
+            }
+
+            val processed = paymentService.processAppleNotification(
+                signedPayload = dto.signedPayload,
+                environment = Environment.PRODUCTION
+            )
+
+            if (processed) {
+                call.respond(HttpStatusCode.OK)
+            } else {
+                call.respond(HttpStatusCode.BadRequest)
+            }
+        }
+
+        post("/apple/notifications/sandbox") {
+            val dto = call.receive<AppleNotificationRequest>()
+
+            if (dto.signedPayload.isBlank()) {
+                call.respond(HttpStatusCode.BadRequest)
+                return@post
+            }
+
+            val processed = paymentService.processAppleNotification(
+                signedPayload = dto.signedPayload,
+                environment = Environment.SANDBOX
+            )
+
+            if (processed) {
+                call.respond(HttpStatusCode.OK)
+            } else {
+                call.respond(HttpStatusCode.BadRequest)
             }
         }
 

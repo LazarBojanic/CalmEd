@@ -72,6 +72,10 @@ class GooglePurchaseOwnershipTest {
                     )
                 },
                 paymentRepository = mockk(),
+                storePurchaseRevocationRepository = mockk {
+                    coEvery { lockTransaction(any(), any()) } returns Unit
+                    coEvery { isRevoked(any(), any(), any()) } returns false
+                },
                 storeEntitlementRepository = entitlements,
                 stripeConfig = mockk(relaxed = true),
                 paypalConfig = mockk(relaxed = true),
@@ -206,7 +210,11 @@ class GooglePurchaseOwnershipTest {
                     every { serviceAccountJson } returns ""
                     every { devFallbackEnabled } returns false
                 },
-                appleConfig = mockk(relaxed = true)
+                appleConfig = mockk(relaxed = true),
+                storePurchaseRevocationRepository = mockk {
+                    coEvery { lockTransaction(any(), any()) } returns Unit
+                    coEvery { isRevoked(any(), any(), any()) } returns false
+                },
             )
             val rejected = runBlocking {
                 service.verifyGooglePurchase(

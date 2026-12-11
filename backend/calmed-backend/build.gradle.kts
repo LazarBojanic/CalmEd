@@ -47,9 +47,11 @@ dependencies {
 	implementation(libs.auth0.jwt)
 	implementation(libs.auth0.jwks)
 	implementation(libs.bcrypt)
+	implementation(libs.google.api.client)
 
 	// Payments
 	implementation(libs.stripe.java)
+	implementation(libs.apple.app.store.server)
 
 	// Logging
 	implementation(libs.logback.classic)
