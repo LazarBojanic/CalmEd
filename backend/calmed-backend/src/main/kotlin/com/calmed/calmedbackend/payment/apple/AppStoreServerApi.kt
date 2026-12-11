@@ -22,6 +22,7 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Instant
 import java.util.Date
+import java.time.Duration
 
 data class VerifiedAppleTransaction(
     val transactionId: String,
@@ -44,7 +45,9 @@ class AppStoreServerApi(
 ) {
     private val logger = LoggerFactory.getLogger(AppStoreServerApi::class.java)
 
-    private val httpClient = HttpClient.newHttpClient()
+    private val httpClient = HttpClient.newBuilder()
+        .connectTimeout(Duration.ofSeconds(10))
+        .build()
     private val json = Json { ignoreUnknownKeys = true }
     private fun createSignedDataVerifier(
         environment: Environment
@@ -132,6 +135,7 @@ class AppStoreServerApi(
         return withContext(Dispatchers.IO) {
             val request = HttpRequest.newBuilder()
                 .uri(URI.create("$baseUrl/inApps/v1/transactions/$transactionId"))
+                .timeout(Duration.ofSeconds(15))
                 .header("Authorization", "Bearer $token")
                 .GET()
                 .build()
