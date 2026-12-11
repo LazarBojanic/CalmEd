@@ -12,6 +12,7 @@ interface IStoreEntitlementRepository {
         storeTransactionId: String
     ): StoreEntitlement?
     suspend fun create(entitlement: StoreEntitlement): StoreEntitlement?
+    suspend fun tryCreate(entitlement: StoreEntitlement): Boolean
     suspend fun update(entitlement: StoreEntitlement): StoreEntitlement?
     suspend fun detachByUserId(userId: UUID): Boolean
 }

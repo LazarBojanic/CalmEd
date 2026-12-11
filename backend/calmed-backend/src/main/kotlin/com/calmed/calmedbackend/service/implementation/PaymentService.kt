@@ -126,47 +126,92 @@ class PaymentService(
         obfuscatedAccountId: String? = null,
         environment: String? = null
     ): EntitlementGrantResult {
-        val existing = storeEntitlementRepository.findByStoreTransactionId(store, storeTransactionId)
-        return when {
-            existing == null -> {
-                storeEntitlementRepository.create(
-                    StoreEntitlement.createNew(
-                        store = store,
-                        storeTransactionId = storeTransactionId,
-                        userId = userId,
-                        productId = productId,
-                        obfuscatedAccountId = obfuscatedAccountId,
-                        environment = environment
-                    )
-                )
-                EntitlementGrantResult.GRANTED
+        val existing = storeEntitlementRepository.findByStoreTransactionId(
+            store,
+            storeTransactionId
+        )
+
+        if (existing?.userId != null && existing.userId != userId) {
+            return EntitlementGrantResult.CONFLICT
+        }
+
+        // Provera prvog povezivanja i obnove posle brisanja CalmEd naloga.
+        if (store == StoreEntitlementProvider.GOOGLE && existing?.userId == null) {
+            if (obfuscatedAccountId.isNullOrBlank()) {
+                return EntitlementGrantResult.OWNERSHIP_UNVERIFIED
             }
-            existing.userId == null -> {
-                storeEntitlementRepository.update(
-                    existing.copy(
-                        userId = userId,
-                        productId = productId ?: existing.productId,
-                        obfuscatedAccountId = obfuscatedAccountId ?: existing.obfuscatedAccountId,
-                        environment = environment ?: existing.environment,
-                        revokedAt = null,
-                        updatedAt = Instant.now()
-                    )
-                )
-                EntitlementGrantResult.RESTORED
+
+            val expectedId = when (val result = verifiedGoogleAccountId(userId)) {
+                is AppResult.Success -> result.data
+                is AppResult.Failure -> return EntitlementGrantResult.OWNERSHIP_UNVERIFIED
             }
-            existing.userId == userId -> {
-                storeEntitlementRepository.update(
-                    existing.copy(
-                        productId = productId ?: existing.productId,
-                        obfuscatedAccountId = obfuscatedAccountId ?: existing.obfuscatedAccountId,
-                        environment = environment ?: existing.environment,
-                        revokedAt = null,
-                        updatedAt = Instant.now()
-                    )
-                )
-                EntitlementGrantResult.GRANTED
+
+            if (obfuscatedAccountId != expectedId) {
+                return EntitlementGrantResult.CONFLICT
             }
-            else -> EntitlementGrantResult.CONFLICT
+
+            val previousAccountId = existing?.obfuscatedAccountId
+            if (!previousAccountId.isNullOrBlank() && previousAccountId != expectedId) {
+                return EntitlementGrantResult.CONFLICT
+            }
+        }
+
+        if (existing == null) {
+            val entitlement = StoreEntitlement.createNew(
+                store = store,
+                storeTransactionId = storeTransactionId,
+                userId = userId,
+                productId = productId,
+                obfuscatedAccountId = obfuscatedAccountId,
+                environment = environment
+            )
+
+            if (store != StoreEntitlementProvider.GOOGLE) {
+                storeEntitlementRepository.create(entitlement)
+                return EntitlementGrantResult.GRANTED
+            }
+
+            if (storeEntitlementRepository.tryCreate(entitlement)) {
+                return EntitlementGrantResult.GRANTED
+            }
+
+            val saved = storeEntitlementRepository.findByStoreTransactionId(
+                store,
+                storeTransactionId
+            )
+
+            return when {
+                saved == null || saved.userId == null ->
+                    EntitlementGrantResult.OWNERSHIP_UNVERIFIED
+
+                saved.userId != userId ->
+                    EntitlementGrantResult.CONFLICT
+
+                saved.revokedAt != null ->
+                    EntitlementGrantResult.OWNERSHIP_UNVERIFIED
+
+                else ->
+                    EntitlementGrantResult.GRANTED
+            }
+        }
+
+        val restoringDeletedAccount = existing.userId == null
+
+        storeEntitlementRepository.update(
+            existing.copy(
+                userId = userId,
+                productId = productId ?: existing.productId,
+                obfuscatedAccountId = obfuscatedAccountId ?: existing.obfuscatedAccountId,
+                environment = environment ?: existing.environment,
+                revokedAt = null,
+                updatedAt = Instant.now()
+            )
+        )
+
+        return if (restoringDeletedAccount) {
+            EntitlementGrantResult.RESTORED
+        } else {
+            EntitlementGrantResult.GRANTED
         }
     }
 
@@ -199,7 +244,25 @@ class PaymentService(
             is AppResult.Failure -> null
         }
     }
+    private suspend fun verifiedGoogleAccountId(userId: UUID): AppResult<String> {
+        return when (val result = userService.getById(userId)) {
+            is AppResult.Failure -> result
 
+            is AppResult.Success -> {
+                val user = result.data
+                val email = user.email?.trim().orEmpty()
+
+                if (!user.isEmailVerified || email.isEmpty()) {
+                    AppResult.Failure(
+                        HttpStatusCode.Forbidden,
+                        "Verify your email address before linking a Google Play purchase."
+                    )
+                } else {
+                    AppResult.Success(obfuscateAccountId(email))
+                }
+            }
+        }
+    }
     private fun obfuscateAccountId(identifier: String): String {
         var hash = 0xcbf29ce484222325UL
         for (byte in identifier.trim().lowercase().toByteArray(Charsets.UTF_8)) {
@@ -532,6 +595,12 @@ class PaymentService(
                     obfuscatedAccountId = obfuscatedAccountId,
                     environment = environment
                 )
+                if (grant == EntitlementGrantResult.OWNERSHIP_UNVERIFIED) {
+                    return@withTransaction AppResult.Failure(
+                        HttpStatusCode.Forbidden,
+                        "Could not verify ownership of this Google Play purchase."
+                    )
+                }
                 if (grant == EntitlementGrantResult.CONFLICT) {
                     logger.warn("Google Play purchase verification rejected: purchase already linked to another account")
                     return@withTransaction AppResult.Failure(HttpStatusCode.Conflict, "This Google Play purchase has already been redeemed by another account")

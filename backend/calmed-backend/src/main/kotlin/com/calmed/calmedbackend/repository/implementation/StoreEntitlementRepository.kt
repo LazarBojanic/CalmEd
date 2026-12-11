@@ -11,6 +11,7 @@ import com.calmed.calmedbackend.repository.specification.IStoreEntitlementReposi
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import java.util.UUID
+import org.jetbrains.exposed.v1.jdbc.insertIgnore
 
 class StoreEntitlementRepository : IStoreEntitlementRepository {
 
@@ -31,8 +32,9 @@ class StoreEntitlementRepository : IStoreEntitlementRepository {
         return StoreEntitlementEntity
             .find {
                 (StoreEntitlementTable.store eq store) and
-                    (StoreEntitlementTable.storeTransactionId eq storeTransactionId)
+                        (StoreEntitlementTable.storeTransactionId eq storeTransactionId)
             }
+            .forUpdate()
             .firstOrNull()
             ?.toRaw()
     }
@@ -43,6 +45,24 @@ class StoreEntitlementRepository : IStoreEntitlementRepository {
         }.toRaw()
     }
 
+    override suspend fun tryCreate(entitlement: StoreEntitlement): Boolean {
+        val table = StoreEntitlementTable
+
+        val insertedRows = table.insertIgnore {
+            it[table.id] = entitlement.id
+            it[table.store] = entitlement.store
+            it[table.storeTransactionId] = entitlement.storeTransactionId
+            it[table.userId] = entitlement.userId
+            it[table.productId] = entitlement.productId
+            it[table.obfuscatedAccountId] = entitlement.obfuscatedAccountId
+            it[table.environment] = entitlement.environment
+            it[table.revokedAt] = entitlement.revokedAt
+            it[table.createdAt] = entitlement.createdAt
+            it[table.updatedAt] = entitlement.updatedAt
+        }.insertedCount
+
+        return insertedRows == 1
+    }
     override suspend fun update(entitlement: StoreEntitlement): StoreEntitlement? {
         val e = StoreEntitlementEntity.findById(entitlement.id) ?: return null
         e.setFrom(entitlement, MapMode.UPDATE)
