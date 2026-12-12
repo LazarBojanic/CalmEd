@@ -57,6 +57,8 @@ import java.util.UUID
 import com.calmed.calmedbackend.auth.apple.AppleAuthNonceService
 import com.calmed.calmedbackend.model.raw.usedpasswordresettoken.UsedPasswordResetTokenTable
 import org.jetbrains.exposed.v1.jdbc.insertIgnore
+import com.calmed.calmedbackend.database.lockUserSession
+import com.calmed.calmedbackend.database.withSessionTransaction
 private val REFRESH_ROTATION_GRACE: Duration = Duration.ofSeconds(60)
 
 private fun RefreshToken.isWithinRotationGrace(now: Instant = Instant.now()): Boolean {
@@ -67,12 +69,12 @@ private fun RefreshToken.isWithinRotationGrace(now: Instant = Instant.now()): Bo
 }
 
 class AuthService(private val userService: IUserService,
-				  private val authCredentialService: IAuthCredentialService,
-				  private val refreshTokenService: IRefreshTokenService,
-	private val userInfoTicsService: IUserInfoTicsService,
-	private val userProgramService: IUserProgramService,
-	private val userExerciseProgressService: com.calmed.calmedbackend.service.specification.IUserExerciseProgressService, private val jwtConfig: JwtConfig, private val emailConfig: EmailConfig, private val appleConfig: AppleConfig, private val googleOAuthConfig: GoogleOAuthConfig, private val appleAuthNonceService: AppleAuthNonceService,
-	              private val appleIdTokenVerifier: AppleIdTokenVerifier
+                  private val authCredentialService: IAuthCredentialService,
+                  private val refreshTokenService: IRefreshTokenService,
+                  private val userInfoTicsService: IUserInfoTicsService,
+                  private val userProgramService: IUserProgramService,
+                  private val userExerciseProgressService: com.calmed.calmedbackend.service.specification.IUserExerciseProgressService, private val jwtConfig: JwtConfig, private val emailConfig: EmailConfig, private val appleConfig: AppleConfig, private val googleOAuthConfig: GoogleOAuthConfig, private val appleAuthNonceService: AppleAuthNonceService,
+                  private val appleIdTokenVerifier: AppleIdTokenVerifier
 ) : IAuthService {
 	private val logger = LoggerFactory.getLogger(AuthService::class.java)
 	private val googleHttp = HttpClient {
@@ -83,9 +85,9 @@ class AuthService(private val userService: IUserService,
 
 	@Serializable
 	data class GoogleTokenInfo(val sub: String? = null,
-							   val email: String? = null,
-							   val email_verified: String? = null,
-							   val aud: String? = null
+	                           val email: String? = null,
+	                           val email_verified: String? = null,
+	                           val aud: String? = null
 	)
 
 	override fun accessVerifier(): JWTVerifier {
@@ -272,62 +274,87 @@ class AuthService(private val userService: IUserService,
 	}
 
 	override suspend fun login(dto: LoginDto): AppResult<TokenPairDto> {
-		return withResultTransaction {
-			val userResult = userService.getByEmail(dto.email)
-			when (userResult) {
-				is AppResult.Success -> {
-					if (userResult.data.isEmailVerified) {
-						val authCredentialResult = authCredentialService.getByUserIdAndType(
-							userResult.data.id, AuthCredentialType.BASIC
-						)
-						when (authCredentialResult) {
-							is AppResult.Success -> {
-								val verifyResult = verifyTextBCrypt(
-									dto.password, authCredentialResult.data.passwordHash
-								)
-								when (verifyResult) {
-									is AppResult.Success -> {
-										return@withResultTransaction createTokenPair(
-											userResult.data.id, userResult.data.email
-										)
+		return withSessionTransaction {
 
-									}
+			val user = when (
+				val result = userService.getByEmail(dto.email)
+			) {
+				is AppResult.Success -> result.data
 
-									is AppResult.Failure -> {
-										return@withResultTransaction AppResult.Failure(
-											verifyResult.httpStatusCode, "Invalid password. ${verifyResult.message}"
-										)
+				is AppResult.Failure ->
+					return@withSessionTransaction AppResult.Failure(
+						result.httpStatusCode,
+						"Invalid email. ${result.message}"
+					)
+			}
 
-									}
-								}
-							}
+			lockUserSession(user.id)
 
-							is AppResult.Failure -> {
-								return@withResultTransaction AppResult.Failure(
-									authCredentialResult.httpStatusCode,
-									"No authentication credentials found. ${authCredentialResult.message}"
-								)
-							}
-						}
-					}
-					else {
-						return@withResultTransaction AppResult.Failure(HttpStatusCode.Unauthorized, "Email not verified.")
-					}
-				}
+			val currentUser = when (
+				val result = userService.getById(user.id)
+			) {
+				is AppResult.Success -> result.data
 
-				is AppResult.Failure -> {
-					return@withResultTransaction AppResult.Failure(
-						userResult.httpStatusCode, "Invalid email. ${userResult.message}"
+				is AppResult.Failure ->
+					return@withSessionTransaction AppResult.Failure(
+						result.httpStatusCode,
+						result.message
+					)
+			}
+
+			if (currentUser.email != user.email) {
+				return@withSessionTransaction AppResult.Failure(
+					HttpStatusCode.Unauthorized,
+					"Invalid email."
+				)
+			}
+
+			if (!currentUser.isEmailVerified) {
+				return@withSessionTransaction AppResult.Failure(
+					HttpStatusCode.Unauthorized,
+					"Email not verified."
+				)
+			}
+
+			val credential = when (
+				val result = authCredentialService.getByUserIdAndType(
+					currentUser.id,
+					AuthCredentialType.BASIC
+				)
+			) {
+				is AppResult.Success -> result.data
+
+				is AppResult.Failure ->
+					return@withSessionTransaction AppResult.Failure(
+						result.httpStatusCode,
+						"No authentication credentials found. ${result.message}"
+					)
+			}
+
+			when (
+				val verifyResult = verifyTextBCrypt(
+					dto.password,
+					credential.passwordHash
+				)
+			) {
+				is AppResult.Success ->
+					createTokenPair(
+						currentUser.id,
+						currentUser.email
 					)
 
-				}
+				is AppResult.Failure ->
+					AppResult.Failure(
+						verifyResult.httpStatusCode,
+						"Invalid password. ${verifyResult.message}"
+					)
 			}
 		}
 	}
 
 	override suspend fun loginWithGoogle(idToken: String): AppResult<TokenPairDto> {
 		val tokenInfoResult = verifyGoogleIdToken(idToken)
-		return withResultTransaction {
+		return withSessionTransaction {
 			val result: AppResult<TokenPairDto> = when (tokenInfoResult) {
 				is AppResult.Success -> {
 					val tokenInfo = tokenInfoResult.data
@@ -346,7 +373,17 @@ class AuthService(private val userService: IUserService,
 						)
 
 						if (existingGoogle != null) {
-							createTokenPair(existingGoogle.userId, email)
+							lockUserSession(existingGoogle.userId)
+							val currentCredential = authCredentialService.findRawByProviderUserIdAndType(
+								providerUserId = googleSub, type = AuthCredentialType.GOOGLE
+							)
+							if (currentCredential?.userId != existingGoogle.userId) {
+								return@withSessionTransaction AppResult.Failure(HttpStatusCode.Unauthorized, "Google credential no longer valid.")
+							}
+							when (val currentUser = userService.getById(existingGoogle.userId)) {
+								is AppResult.Success -> createTokenPair(existingGoogle.userId, currentUser.data.email)
+								is AppResult.Failure -> AppResult.Failure(currentUser.httpStatusCode, currentUser.message)
+							}
 						}
 						else {
 							val username = email.substringBefore("@")
@@ -376,6 +413,13 @@ class AuthService(private val userService: IUserService,
 							when (resolvedUserResult) {
 								is AppResult.Success -> {
 									val user = resolvedUserResult.data
+									lockUserSession(user.id)
+									if (!createdNewUser) {
+										val currentUser = userService.getById(user.id)
+										if (currentUser !is AppResult.Success || currentUser.data.email != email || !currentUser.data.isEmailVerified) {
+											return@withSessionTransaction AppResult.Failure(HttpStatusCode.Unauthorized, "Google account no longer valid.")
+										}
+									}
 
 									if (!user.isEmailVerified) {
 										AppResult.Failure(HttpStatusCode.Unauthorized, "Email not verified.")
@@ -494,7 +538,7 @@ class AuthService(private val userService: IUserService,
 			}
 		}
 
-		return withResultTransaction {
+		return withSessionTransaction {
 			when (tokenInfoResult) {
 				is AppResult.Success -> {
 					val tokenInfo = tokenInfoResult.data
@@ -511,8 +555,15 @@ class AuthService(private val userService: IUserService,
 					)
 
 					if (existingApple != null) {
+						lockUserSession(existingApple.userId)
+						val currentCredential = authCredentialService.findRawByProviderUserIdAndType(
+							providerUserId = appleSub, type = AuthCredentialType.APPLE
+						)
+						if (currentCredential?.userId != existingApple.userId) {
+							return@withSessionTransaction AppResult.Failure(HttpStatusCode.Unauthorized, "Apple credential no longer valid.")
+						}
 						val userRes = userService.getById(existingApple.userId)
-						return@withResultTransaction when (userRes) {
+						return@withSessionTransaction when (userRes) {
 							is AppResult.Success -> {
 								createTokenPair(existingApple.userId, userRes.data.email)
 							}
@@ -523,14 +574,14 @@ class AuthService(private val userService: IUserService,
 
 
 					if (email.isNullOrBlank()) {
-						return@withResultTransaction AppResult.Failure(
+						return@withSessionTransaction AppResult.Failure(
 							HttpStatusCode.Unauthorized,
 							"Apple account did not provide an email address."
 						)
 					}
 
 					if (!emailVerified) {
-						return@withResultTransaction AppResult.Failure(
+						return@withSessionTransaction AppResult.Failure(
 							HttpStatusCode.Unauthorized,
 							"Apple email address is not verified."
 						)
@@ -543,7 +594,7 @@ class AuthService(private val userService: IUserService,
 
 					val resolvedUserResult = when (userResult) {
 						is AppResult.Success -> {
-							return@withResultTransaction AppResult.Failure(
+							return@withSessionTransaction AppResult.Failure(
 								HttpStatusCode.Conflict,
 								"An account already exists with this email address. Please sign in using your original sign-in method."
 							)
@@ -551,7 +602,7 @@ class AuthService(private val userService: IUserService,
 
 						is AppResult.Failure -> {
 							if (userResult.httpStatusCode != HttpStatusCode.NotFound) {
-								return@withResultTransaction AppResult.Failure(
+								return@withSessionTransaction AppResult.Failure(
 									userResult.httpStatusCode,
 									userResult.message
 								)
@@ -579,6 +630,7 @@ class AuthService(private val userService: IUserService,
 					when (resolvedUserResult) {
 						is AppResult.Success -> {
 							val user = resolvedUserResult.data
+							lockUserSession(user.id)
 
 							if (!user.isEmailVerified) {
 								AppResult.Failure(HttpStatusCode.Unauthorized, "Email not verified.")
@@ -667,7 +719,8 @@ class AuthService(private val userService: IUserService,
 
 
 	override suspend fun logout(userId: UUID): AppResult<Unit> {
-		return withResultTransaction {
+		return withSessionTransaction {
+			lockUserSession(userId)
 			refreshTokenService.revokeAllByUserId(userId, null)
 		}
 	}
@@ -789,121 +842,203 @@ class AuthService(private val userService: IUserService,
 	}
 
 	override suspend fun refresh(dto: RefreshDto): AppResult<TokenPairDto> {
-		return try {
-			withResultTransaction {
+		val result = withSessionTransaction<TokenPairDto?> {
+
 			val decodedRefreshToken = try {
 				refreshVerifier().verify(dto.refresh)
+			} catch (e: JWTVerificationException) {
+				return@withSessionTransaction AppResult.Failure(
+					HttpStatusCode.Unauthorized,
+					"Invalid refresh token."
+				)
 			}
-			catch (e: JWTVerificationException) {
-				return@withResultTransaction AppResult.Failure(HttpStatusCode.Unauthorized, "Invalid refresh token.")
-			}
+
 			val tokenType = decodedRefreshToken.getClaim("typ").asString()
-			if (tokenType == TokenType.REFRESH.name) {
-				val tokenId = decodedRefreshToken.id
-				val userId = decodedRefreshToken.subject
-				val email = decodedRefreshToken.getClaim("email").asString()
 
-				if (tokenId != null && userId != null && email != null) {
-					val refreshTokenUuid = UUID.fromString(tokenId)
-					val userUuid = UUID.fromString(userId)
-					val storedTokenResult = refreshTokenService.getById(refreshTokenUuid)
-					when (storedTokenResult) {
-						is AppResult.Success -> {
-							val storedToken = storedTokenResult.data.toRaw()
-							val incomingHashResult = hashTextSHA512(dto.refresh)
-							when (incomingHashResult) {
-								is AppResult.Success -> {
-									if (incomingHashResult.data != storedToken.tokenHash) {
-										return@withResultTransaction AppResult.Failure(
-											HttpStatusCode.Unauthorized,
-											"Token hash mismatch."
-										)
-									}
+			if (tokenType != TokenType.REFRESH.name) {
+				return@withSessionTransaction AppResult.Failure(
+					HttpStatusCode.Unauthorized,
+					"Invalid token type."
+				)
+			}
 
-									val isActive = storedToken.isActive()
-									val isGraceReuse = !isActive && storedToken.isWithinRotationGrace()
-									if (!isActive && !isGraceReuse) {
-										throw InactiveRefreshTokenException(userUuid)
-									}
+			val tokenId = decodedRefreshToken.id
+			val userId = decodedRefreshToken.subject
+			val email = decodedRefreshToken.getClaim("email").asString()
 
-									val previousChildId = storedToken.replacedBy
-									val newTokenPairResult = createTokenPair(userUuid, email)
-									when (newTokenPairResult) {
-										is AppResult.Success -> {
-											val newDecodedToken = try {
-												refreshVerifier().verify(newTokenPairResult.data.refresh)
-											}
-											catch (e: JWTVerificationException) {
-												return@withResultTransaction AppResult.Failure(
-													HttpStatusCode.Unauthorized,
-													"Failed to decode new refresh token"
-												)
-											}
-											val newTokenId = UUID.fromString(newDecodedToken.id)
-											if (isGraceReuse && previousChildId != null &&
-												previousChildId != newTokenId
-											) {
-												refreshTokenService.revokeById(previousChildId, newTokenId)
-											}
-											val revokedToken = storedToken.copy(
-												replacedBy = newTokenId,
-												revokedAt = Instant.now(),
-												updatedAt = Instant.now()
-											)
-											val updateResult = refreshTokenService.update(revokedToken)
-											when (updateResult) {
-												is AppResult.Success -> {
-													return@withResultTransaction newTokenPairResult
-												}
+			if (tokenId == null || userId == null || email == null) {
+				return@withSessionTransaction AppResult.Failure(
+					HttpStatusCode.Unauthorized,
+					"Invalid token claims."
+				)
+			}
 
-												is AppResult.Failure -> {
-													return@withResultTransaction AppResult.Failure(
-														HttpStatusCode.NotFound,
-														"Failed to revoke old refresh token."
-													)
-												}
-											}
-										}
+			val refreshTokenUuid: UUID
+			val userUuid: UUID
+			try {
+				refreshTokenUuid = UUID.fromString(tokenId)
+				userUuid = UUID.fromString(userId)
+			} catch (_: IllegalArgumentException) {
+				return@withSessionTransaction AppResult.Failure(HttpStatusCode.Unauthorized, "Invalid token claims.")
+			}
 
-										is AppResult.Failure -> {
-											return@withResultTransaction AppResult.Failure(
-												newTokenPairResult.httpStatusCode,
-												"Failed to create new tokens. ${newTokenPairResult.message}"
-											)
-										}
-									}
-								}
+			lockUserSession(userUuid)
+			if (decodedRefreshToken.expiresAt?.toInstant()?.isAfter(Instant.now()) != true) {
+				return@withSessionTransaction AppResult.Failure(HttpStatusCode.Unauthorized, "Refresh token expired.")
+			}
 
-								is AppResult.Failure -> {
-									return@withResultTransaction AppResult.Failure(
-										incomingHashResult.httpStatusCode,
-										"Failed to hash incoming token. ${incomingHashResult.message}"
-									)
-								}
-							}
-						}
+			val storedTokenResult =
+				refreshTokenService.getById(refreshTokenUuid)
 
-						is AppResult.Failure -> {
-							return@withResultTransaction AppResult.Failure(
-								storedTokenResult.httpStatusCode,
-								"Refresh token not found. ${storedTokenResult.message}"
-							)
+			val storedToken = when (storedTokenResult) {
+				is AppResult.Success -> storedTokenResult.data.toRaw()
 
-						}
+				is AppResult.Failure ->
+					return@withSessionTransaction AppResult.Failure(
+						storedTokenResult.httpStatusCode,
+						"Refresh token not found. ${storedTokenResult.message}"
+					)
+			}
+
+			if (storedToken.userId != userUuid) {
+				return@withSessionTransaction AppResult.Failure(
+					HttpStatusCode.Unauthorized,
+					"Invalid refresh token owner."
+				)
+			}
+
+			val incomingHashResult = hashTextSHA512(dto.refresh)
+
+			val incomingHash = when (incomingHashResult) {
+				is AppResult.Success -> incomingHashResult.data
+
+				is AppResult.Failure ->
+					return@withSessionTransaction AppResult.Failure(
+						incomingHashResult.httpStatusCode,
+						"Failed to hash incoming token."
+					)
+			}
+
+			if (incomingHash != storedToken.tokenHash) {
+				return@withSessionTransaction AppResult.Failure(
+					HttpStatusCode.Unauthorized,
+					"Token hash mismatch."
+				)
+			}
+
+			val isActive = storedToken.isActive()
+			val isGraceReuse =
+				!isActive && storedToken.isWithinRotationGrace()
+
+			if (!isActive && !isGraceReuse) {
+				if (storedToken.replacedBy != null) {
+					val revokeResult = refreshTokenService.revokeAllByUserId(userUuid, null)
+					if (revokeResult is AppResult.Failure) {
+						return@withSessionTransaction revokeResult
 					}
-
 				}
-				else {
-					return@withResultTransaction AppResult.Failure(HttpStatusCode.Unauthorized, "Invalid token claims.")
+				return@withSessionTransaction AppResult.Success(null)
+			}
+
+			val previousChildId = storedToken.replacedBy
+
+			if (isGraceReuse && previousChildId != null) {
+
+				val childResult =
+					refreshTokenService.getById(previousChildId)
+
+				val childToken = when (childResult) {
+					is AppResult.Success -> childResult.data.toRaw()
+
+					is AppResult.Failure ->
+						return@withSessionTransaction AppResult.Failure(
+							childResult.httpStatusCode,
+							"Failed to retrieve replacement token."
+						)
+				}
+
+				if (childToken.userId != userUuid ||
+					!childToken.isActive()
+				) {
+					return@withSessionTransaction AppResult.Failure(
+						HttpStatusCode.Unauthorized,
+						"Replacement token is no longer active."
+					)
 				}
 			}
-			else {
-				return@withResultTransaction AppResult.Failure(HttpStatusCode.Unauthorized, "Invalid token type.")
+
+			val newTokenPairResult = createTokenPair(userUuid, email)
+
+			val newTokenPair = when (newTokenPairResult) {
+				is AppResult.Success -> newTokenPairResult.data
+
+				is AppResult.Failure ->
+					return@withSessionTransaction AppResult.Failure(
+						newTokenPairResult.httpStatusCode,
+						"Failed to create new tokens. ${newTokenPairResult.message}"
+					)
+			}
+
+			val newDecodedToken = try {
+				refreshVerifier().verify(newTokenPair.refresh)
+			} catch (e: JWTVerificationException) {
+				return@withSessionTransaction AppResult.Failure(
+					HttpStatusCode.Unauthorized,
+					"Failed to decode new refresh token."
+				)
+			}
+
+			val newTokenId = UUID.fromString(newDecodedToken.id)
+
+			if (isGraceReuse &&
+				previousChildId != null &&
+				previousChildId != newTokenId
+			) {
+				val revokeResult = refreshTokenService.revokeById(
+					previousChildId,
+					newTokenId
+				)
+
+				if (revokeResult is AppResult.Failure) {
+					return@withSessionTransaction AppResult.Failure(
+						revokeResult.httpStatusCode,
+						"Failed to revoke previous replacement token."
+					)
+				}
+			}
+
+			val now = Instant.now()
+
+			val revokedToken = storedToken.copy(
+				replacedBy = newTokenId,
+				revokedAt = storedToken.revokedAt ?: now,
+				updatedAt = now
+			)
+
+			when (val updateResult =
+				refreshTokenService.update(revokedToken)
+			) {
+				is AppResult.Success ->
+					AppResult.Success(newTokenPair)
+
+				is AppResult.Failure ->
+					AppResult.Failure(
+						updateResult.httpStatusCode,
+						"Failed to revoke old refresh token."
+					)
 			}
 		}
-		} catch (e: InactiveRefreshTokenException) {
-			logout(e.userId)
-			AppResult.Failure(HttpStatusCode.Unauthorized, "Refresh token is no longer active.")
+
+		return when (result) {
+			is AppResult.Failure -> result
+			is AppResult.Success -> {
+				val pair = result.data
+				if (pair == null) {
+					AppResult.Failure(HttpStatusCode.Unauthorized, "Refresh token is no longer active.")
+				} else {
+					AppResult.Success(pair)
+				}
+			}
 		}
 	}
 	override suspend fun validateEmail(email: String?): AppResult<Unit> {
@@ -1263,7 +1398,10 @@ class AuthService(private val userService: IUserService,
 		token: String,
 		newPassword: String
 	): AppResult<Unit> {
-		class ResetFailed(val failure: AppResult.Failure) : RuntimeException()
+
+		class ResetFailed(
+			val failure: AppResult.Failure
+		) : RuntimeException()
 
 		val invalidResetToken = AppResult.Failure(
 			HttpStatusCode.Unauthorized,
@@ -1271,44 +1409,61 @@ class AuthService(private val userService: IUserService,
 		)
 
 		return try {
-			withResultTransaction {
+			withSessionTransaction {
+
 				val decodedToken = try {
 					passwordResetVerifier().verify(token)
 				} catch (e: JWTVerificationException) {
-					logger.debug("Password reset token verification failed", e)
-					return@withResultTransaction AppResult.Failure(
+					logger.debug(
+						"Password reset token verification failed", e
+					)
+
+					return@withSessionTransaction AppResult.Failure(
 						HttpStatusCode.Unauthorized,
 						"Failed to verify token."
 					)
 				}
 
-				if (decodedToken?.getClaim("typ")?.asString() != TokenType.PASSWORD_RESET.name) {
-					return@withResultTransaction invalidResetToken
+				if (decodedToken.getClaim("typ").asString() !=
+					TokenType.PASSWORD_RESET.name
+				) {
+					return@withSessionTransaction invalidResetToken
 				}
 
 				val subject = decodedToken.subject
-					?: return@withResultTransaction invalidResetToken
+					?: return@withSessionTransaction invalidResetToken
 
 				val rawTokenId = decodedToken.id
-					?: return@withResultTransaction invalidResetToken
+					?: return@withSessionTransaction invalidResetToken
 
 				val userId: UUID
 				val tokenId: UUID
+
 				try {
 					userId = UUID.fromString(subject)
 					tokenId = UUID.fromString(rawTokenId)
 				} catch (_: IllegalArgumentException) {
-					return@withResultTransaction invalidResetToken
+					return@withSessionTransaction invalidResetToken
 				}
 
 				val expiresAtUtc = decodedToken.expiresAt
 					?.toInstant()
 					?.atOffset(ZoneOffset.UTC)
-					?: return@withResultTransaction invalidResetToken
+					?: return@withSessionTransaction invalidResetToken
 
-				val validation = validatePassword(newPassword, newPassword)
+				val validation = validatePassword(
+					newPassword,
+					newPassword
+				)
+
 				if (validation is AppResult.Failure) {
-					return@withResultTransaction validation
+					return@withSessionTransaction validation
+				}
+
+				lockUserSession(userId)
+
+				if (!expiresAtUtc.toInstant().isAfter(Instant.now())) {
+					return@withSessionTransaction invalidResetToken
 				}
 
 				val credential = when (
@@ -1318,18 +1473,24 @@ class AuthService(private val userService: IUserService,
 					)
 				) {
 					is AppResult.Success -> result.data
-					is AppResult.Failure -> return@withResultTransaction AppResult.Failure(
-						result.httpStatusCode,
-						"Credentials not found. ${result.message}"
-					)
+
+					is AppResult.Failure ->
+						return@withSessionTransaction AppResult.Failure(
+							result.httpStatusCode,
+							"Credentials not found. ${result.message}"
+						)
 				}
 
-				val passwordHash = when (val result = hashTextBCrypt(newPassword)) {
+				val passwordHash = when (
+					val result = hashTextBCrypt(newPassword)
+				) {
 					is AppResult.Success -> result.data
-					is AppResult.Failure -> return@withResultTransaction AppResult.Failure(
-						result.httpStatusCode,
-						"Failed to hash password. ${result.message}"
-					)
+
+					is AppResult.Failure ->
+						return@withSessionTransaction AppResult.Failure(
+							result.httpStatusCode,
+							"Failed to hash password. ${result.message}"
+						)
 				}
 
 				val insertedRows = UsedPasswordResetTokenTable.insertIgnore {
@@ -1338,7 +1499,7 @@ class AuthService(private val userService: IUserService,
 				}.insertedCount
 
 				if (insertedRows != 1) {
-					return@withResultTransaction invalidResetToken
+					return@withSessionTransaction invalidResetToken
 				}
 
 				val updateResult = authCredentialService.update(
@@ -1356,20 +1517,29 @@ class AuthService(private val userService: IUserService,
 					throw ResetFailed(updateResult)
 				}
 
-				val revokeResult = refreshTokenService.revokeAllByUserId(userId, null)
+				val revokeResult =
+					refreshTokenService.revokeAllByUserId(userId, null)
+
 				if (revokeResult is AppResult.Failure) {
 					throw ResetFailed(revokeResult)
 				}
 
 				AppResult.Success(Unit)
 			}
+
 		} catch (e: kotlinx.coroutines.CancellationException) {
 			throw e
+
 		} catch (e: ResetFailed) {
 			e.failure
+
 		} catch (e: Exception) {
 			logger.error("Password reset failed", e)
-			AppResult.Failure(HttpStatusCode.InternalServerError, "Reset failed.")
+
+			AppResult.Failure(
+				HttpStatusCode.InternalServerError,
+				"Reset failed."
+			)
 		}
 	}
 	private fun buildVerificationLink(token: String): String {
@@ -1482,5 +1652,3 @@ class AuthService(private val userService: IUserService,
 	}
 
 }
-
-private class InactiveRefreshTokenException(val userId: UUID) : Exception("Refresh token is no longer active.")

@@ -68,33 +68,61 @@ class RefreshTokenService(private val refreshTokenRepository: IRefreshTokenRepos
 		}
 	}
 
-	override suspend fun revokeById(id: UUID, replacedBy: UUID?): AppResult<Unit> {
+	override suspend fun revokeById(
+		id: UUID,
+		replacedBy: UUID?
+	): AppResult<Unit> {
 		return withResultTransaction {
 			val existing = refreshTokenRepository.findById(id)
-				?: return@withResultTransaction AppResult.Failure(HttpStatusCode.NotFound, "Refresh token not found.")
+				?: return@withResultTransaction AppResult.Failure(
+					HttpStatusCode.NotFound,
+					"Refresh token not found."
+				)
+
+			val now = Instant.now()
+
 			refreshTokenRepository.update(
 				existing.copy(
-					revokedAt = Instant.now(), replacedBy = replacedBy
+					revokedAt = existing.revokedAt ?: now,
+					replacedBy = replacedBy,
+					updatedAt = now
 				)
+			) ?: return@withResultTransaction AppResult.Failure(
+				HttpStatusCode.InternalServerError,
+				"Failed to revoke refresh token."
 			)
+
 			AppResult.Success(Unit)
 		}
 	}
 
-	override suspend fun revokeAllByUserId(userId: UUID, replacedBy: UUID?): AppResult<Unit> {
+	override suspend fun revokeAllByUserId(
+		userId: UUID,
+		replacedBy: UUID?
+	): AppResult<Unit> {
 		return withResultTransaction {
 			val now = Instant.now()
+
 			for (token in refreshTokenRepository.findAllByUserId(userId)) {
+
+				if (token.revokedAt != null &&
+					token.replacedBy == replacedBy
+				) {
+					continue
+				}
+
 				refreshTokenRepository.update(
 					token.copy(
-						revokedAt = now,
-						replacedBy = replacedBy
+						revokedAt = token.revokedAt ?: now,
+						replacedBy = replacedBy,
+						updatedAt = now
 					)
 				) ?: return@withResultTransaction AppResult.Failure(
 					HttpStatusCode.InternalServerError,
 					"Failed to revoke refresh token."
 				)
 			}
+
 			AppResult.Success(Unit)
 		}
 	}

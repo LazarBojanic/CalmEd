@@ -499,4 +499,28 @@ suspend fun <T> withResultTransaction(block: suspend () -> AppResult<T>): AppRes
 	} catch (e: TransactionRollback) {
 		return e.result
 	}
+
+}
+suspend fun <T> withSessionTransaction(
+	block: suspend () -> AppResult<T>
+): AppResult<T> {
+	check(TransactionManager.currentOrNull() == null) {
+		"Session transaction must be a top-level transaction."
+	}
+
+	return try {
+		suspendTransaction(
+			transactionIsolation = java.sql.Connection.TRANSACTION_READ_COMMITTED
+		) {
+			val result = block()
+
+			if (result is AppResult.Failure) {
+				throw TransactionRollback(result)
+			}
+
+			result
+		}
+	} catch (e: TransactionRollback) {
+		e.result
+	}
 }

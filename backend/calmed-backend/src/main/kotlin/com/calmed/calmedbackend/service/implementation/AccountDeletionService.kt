@@ -1,6 +1,5 @@
 package com.calmed.calmedbackend.service.implementation
 
-import com.calmed.calmedbackend.database.withResultTransaction
 import com.calmed.calmedbackend.model.AppResult
 import com.calmed.calmedbackend.repository.specification.IAuthCredentialRepository
 import com.calmed.calmedbackend.repository.specification.IRefreshTokenRepository
@@ -14,6 +13,8 @@ import io.ktor.http.HttpStatusCode
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.util.UUID
+import com.calmed.calmedbackend.database.lockUserSession
+import com.calmed.calmedbackend.database.withSessionTransaction
 
 
 class AccountDeletionService(
@@ -30,9 +31,12 @@ class AccountDeletionService(
 
     override suspend fun deleteAccount(userId: UUID): AppResult<Unit> {
         return try {
-            val deleted = withResultTransaction {
+            val deleted = withSessionTransaction {
+
+                lockUserSession(userId)
+
                 val user = userRepository.findById(userId)
-                    ?: return@withResultTransaction AppResult.Failure(
+                    ?: return@withSessionTransaction AppResult.Failure(
                         HttpStatusCode.NotFound,
                         "User not found."
                     )
@@ -46,7 +50,12 @@ class AccountDeletionService(
 
                 storeEntitlementRepository.detachByUserId(userId)
 
-                userRepository.delete(userId)
+                if (!userRepository.delete(userId)) {
+                    return@withSessionTransaction AppResult.Failure(
+                        HttpStatusCode.InternalServerError,
+                        "Failed to delete user account."
+                    )
+                }
 
                 AppResult.Success(user.profileImageUrl)
             }
@@ -58,8 +67,12 @@ class AccountDeletionService(
             }
 
             AppResult.Success(Unit)
+
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             logger.error("Failed to delete account for user {}", userId, e)
+
             AppResult.Failure(
                 HttpStatusCode.InternalServerError,
                 "Failed to delete account."
