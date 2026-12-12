@@ -199,6 +199,8 @@ fun RefreshTokenEntity.setFrom(d: RefreshToken, mapMode: MapMode) {
 	issuedAt = d.issuedAt
 	expiresAt = d.expiresAt
 	revokedAt = d.revokedAt
+	replacedBy = d.replacedBy
+
 	when (mapMode) {
 		MapMode.CREATE -> {
 			createdAt = d.createdAt
@@ -209,9 +211,7 @@ fun RefreshTokenEntity.setFrom(d: RefreshToken, mapMode: MapMode) {
 			updatedAt = d.updatedAt
 		}
 	}
-
 }
-
 fun PaymentEntity.setFrom(d: Payment, mapMode: MapMode) {
 	userId = d.userId
 	provider = d.provider
