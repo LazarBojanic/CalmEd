@@ -1,5 +1,7 @@
 package com.calmed.calmedbackend
 
+import com.calmed.calmedbackend.http.configureRateLimiting
+
 import com.calmed.calmedbackend.model.AppResult
 import com.calmed.calmedbackend.routing.paymentRoutes
 import com.calmed.calmedbackend.service.specification.IPaymentService
@@ -45,6 +47,7 @@ class GoogleRefundNotificationRouteTest {
                 }
             }
 
+            configureRateLimiting(null)
             routing { paymentRoutes() }
         }
 

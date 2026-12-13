@@ -1,5 +1,9 @@
 package com.calmed.calmedbackend.routing
 
+import io.ktor.server.plugins.ratelimit.rateLimit
+
+import io.ktor.server.plugins.ratelimit.RateLimitName
+
 import com.auth0.jwt.exceptions.JWTVerificationException
 import com.calmed.calmedbackend.auth.apple.AppleTokenApi
 import com.calmed.calmedbackend.config.AppleConfig
@@ -42,247 +46,271 @@ fun Route.authRoutes() {
 	val authService by inject<IAuthService>()
 
 
-	route("/auth/register") {
-		post {
-			val registerDto = call.receive<RegisterDto>()
-			val result = authService.register(registerDto)
-
-			when (result) {
-				is AppResult.Success -> {
-					call.respond(
-						HttpStatusCode.Created,
-						MessageDto("Registration successful. Please check your email to verify your account before logging in.")
-					)
-				}
-
-				is AppResult.Failure -> {
-					throw BusinessException(result.httpStatusCode, result.message)
-				}
-			}
-		}
-	}
-
-	route("/auth/login") {
-		post {
-			val loginDto = call.receive<LoginDto>()
-			val tokenPairDto = authService.login(loginDto)
-
-			when (tokenPairDto) {
-				is AppResult.Success -> {
-					call.respond(HttpStatusCode.OK, tokenPairDto.data)
-				}
-
-				is AppResult.Failure -> {
-					throw BusinessException(tokenPairDto.httpStatusCode, tokenPairDto.message)
-				}
-			}
-		}
-	}
-
-	route("/auth/google") {
-		post {
-			val dto = call.receive<GoogleLoginDto>()
-
-			val result = authService.loginWithGoogle(dto.idToken)
-
-			when (result) {
-				is AppResult.Success -> call.respond(HttpStatusCode.OK, result.data)
-				is AppResult.Failure -> throw BusinessException(result.httpStatusCode, result.message)
-			}
-		}
-	}
-	route("/auth/apple/nonce") {
-		val appleAuthNonceService by inject<AppleAuthNonceService>()
-
-		post {
-			val attempt = appleAuthNonceService.generateNonce()
-
-			call.response.headers.append("Cache-Control", "no-store")
-
-			call.respond(
-				HttpStatusCode.OK,
-				mapOf(
-					"attemptId" to attempt.attemptId,
-					"nonce" to attempt.nonce
-				)
-			)
-		}
-	}
-	route(path = "/auth/apple") {
-		post {
-			val dto = call.receive<AppleLoginDto>()
-
-			val result: AppResult<TokenPairDto> =
-				authService.loginWithApple(
-					identityToken = dto.identityToken,
-					nonce = dto.nonce,
-					attemptId = dto.attemptId
-				)
-
-			when (result) {
-				is AppResult.Success -> {
-					call.respond(HttpStatusCode.OK, result.data)
-				}
-
-				is AppResult.Failure -> {
-					throw BusinessException(result.httpStatusCode, result.message)
-				}
-			}
-
-		}
-	}
-
-	route("/auth/apple/callback") {
-		val appleTokenApi by inject<AppleTokenApi>()
-		val appleConfig by inject<AppleConfig>()
-
-		get {
-			val params = call.request.queryParameters
-			handleAppleCallback(call, params, appleTokenApi, appleConfig)
-		}
-		post {
-			val params = call.receiveParameters()
-			handleAppleCallback(call, params, appleTokenApi, appleConfig)
-		}
-	}
-
-	route("/auth/apple/callback/web") {
-		val appleTokenApi by inject<AppleTokenApi>()
-		val appleConfig by inject<AppleConfig>()
-
-		get {
-			val params = call.request.queryParameters
-			handleAppleWebCallback(call, params, appleTokenApi, appleConfig)
-		}
-		post {
-			val params = call.receiveParameters()
-			handleAppleWebCallback(call, params, appleTokenApi, appleConfig)
-		}
-	}
-
-	route("/auth/refresh") {
-		post {
-			val refreshDto = call.receive<RefreshDto>()
-			val tokenPairDto = authService.refresh(refreshDto)
-
-			when (tokenPairDto) {
-				is AppResult.Success -> {
-					call.respond(HttpStatusCode.OK, tokenPairDto.data)
-				}
-
-				is AppResult.Failure -> {
-					throw BusinessException(tokenPairDto.httpStatusCode, tokenPairDto.message)
-				}
-			}
-		}
-	}
-	route("/auth/verify-email") {
-		get {
-			val token = call.request.queryParameters["token"]
-			if (token != null) {
-				val result = authService.verifyEmail(token)
+	rateLimit(RateLimitName("auth")) {
+		route("/auth/register") {
+			post {
+				val registerDto = call.receive<RegisterDto>()
+				val result = authService.register(registerDto)
 
 				when (result) {
 					is AppResult.Success -> {
-						call.respondText(
-							text = verificationSuccessPage(),
-							contentType = ContentType.Text.Html,
-							status = HttpStatusCode.OK
+						call.respond(
+							HttpStatusCode.Created,
+							MessageDto("Registration successful. Please check your email to verify your account before logging in.")
 						)
 					}
 
 					is AppResult.Failure -> {
-						call.respondText(
-							text = verificationFailurePage(result.message),
-							contentType = ContentType.Text.Html,
-							status = result.httpStatusCode
-						)
+						throw BusinessException(result.httpStatusCode, result.message)
 					}
 				}
-			} else {
-				throw BusinessException(HttpStatusCode.BadRequest, "Missing token")
 			}
 		}
 	}
 
-	route("/auth/forgot-password") {
-		post {
-			val dto = call.receive<PasswordResetEmailDto>()
-			val result = authService.sendPasswordResetEmail(dto.email)
+	rateLimit(RateLimitName("auth")) {
+		route("/auth/login") {
+			post {
+				val loginDto = call.receive<LoginDto>()
+				val tokenPairDto = authService.login(loginDto)
 
-			when (result) {
-				is AppResult.Success -> {
-					val messageDto = MessageDto("Password reset email sent.")
-					call.respond(HttpStatusCode.OK, messageDto)
-				}
+				when (tokenPairDto) {
+					is AppResult.Success -> {
+						call.respond(HttpStatusCode.OK, tokenPairDto.data)
+					}
 
-				is AppResult.Failure -> {
-					val messageDto = MessageDto("Password reset email not sent.")
-					call.respond(HttpStatusCode.OK, messageDto)
+					is AppResult.Failure -> {
+						throw BusinessException(tokenPairDto.httpStatusCode, tokenPairDto.message)
+					}
 				}
 			}
 		}
 	}
 
-	route("/auth/reset-password") {
-		get {
-			val token = call.request.queryParameters["token"]
-			if (token != null) {
-				try {
-					authService.passwordResetVerifier().verify(token)
-				} catch (e: JWTVerificationException) {
-					call.respondText(
-						text = verificationFailurePage("Invalid or expired reset token."),
-						contentType = ContentType.Text.Html,
-						status = HttpStatusCode.Unauthorized
+	rateLimit(RateLimitName("auth")) {
+		route("/auth/google") {
+			post {
+				val dto = call.receive<GoogleLoginDto>()
+
+				val result = authService.loginWithGoogle(dto.idToken)
+
+				when (result) {
+					is AppResult.Success -> call.respond(HttpStatusCode.OK, result.data)
+					is AppResult.Failure -> throw BusinessException(result.httpStatusCode, result.message)
+				}
+			}
+		}
+	}
+	rateLimit(RateLimitName("auth")) {
+		route("/auth/apple/nonce") {
+			val appleAuthNonceService by inject<AppleAuthNonceService>()
+
+			post {
+				val attempt = appleAuthNonceService.generateNonce()
+
+				call.response.headers.append("Cache-Control", "no-store")
+
+				call.respond(
+					HttpStatusCode.OK,
+					mapOf(
+						"attemptId" to attempt.attemptId,
+						"nonce" to attempt.nonce
 					)
-					return@get
-				}
-				val resource = call.resolveResource("static/auth/reset-password.html")
-				if (resource != null) {
-					call.respond(resource)
-				} else {
-					throw BusinessException(HttpStatusCode.InternalServerError, "Resource not found")
-				}
-			} else {
-				throw BusinessException(HttpStatusCode.BadRequest, "Missing reset token")
+				)
 			}
 		}
-		post {
-			val dto = call.receive<PasswordResetDto>()
-			val result = authService.resetPassword(dto.passwordResetToken, dto.newPassword)
+	}
+	rateLimit(RateLimitName("auth")) {
+		route(path = "/auth/apple") {
+			post {
+				val dto = call.receive<AppleLoginDto>()
 
-			when (result) {
-				is AppResult.Success -> {
-					call.respond(HttpStatusCode.OK, mapOf("message" to "Password has been successfully reset"))
+				val result: AppResult<TokenPairDto> =
+					authService.loginWithApple(
+						identityToken = dto.identityToken,
+						nonce = dto.nonce,
+						attemptId = dto.attemptId
+					)
+
+				when (result) {
+					is AppResult.Success -> {
+						call.respond(HttpStatusCode.OK, result.data)
+					}
+
+					is AppResult.Failure -> {
+						throw BusinessException(result.httpStatusCode, result.message)
+					}
 				}
 
-				is AppResult.Failure -> {
-					throw BusinessException(result.httpStatusCode, result.message)
+			}
+		}
+	}
+
+	rateLimit(RateLimitName("auth")) {
+		route("/auth/apple/callback") {
+			val appleTokenApi by inject<AppleTokenApi>()
+			val appleConfig by inject<AppleConfig>()
+
+			get {
+				val params = call.request.queryParameters
+				handleAppleCallback(call, params, appleTokenApi, appleConfig)
+			}
+			post {
+				val params = call.receiveParameters()
+				handleAppleCallback(call, params, appleTokenApi, appleConfig)
+			}
+		}
+	}
+
+	rateLimit(RateLimitName("auth")) {
+		route("/auth/apple/callback/web") {
+			val appleTokenApi by inject<AppleTokenApi>()
+			val appleConfig by inject<AppleConfig>()
+
+			get {
+				val params = call.request.queryParameters
+				handleAppleWebCallback(call, params, appleTokenApi, appleConfig)
+			}
+			post {
+				val params = call.receiveParameters()
+				handleAppleWebCallback(call, params, appleTokenApi, appleConfig)
+			}
+		}
+	}
+
+	rateLimit(RateLimitName("auth-refresh")) {
+		route("/auth/refresh") {
+			post {
+				val refreshDto = call.receive<RefreshDto>()
+				val tokenPairDto = authService.refresh(refreshDto)
+
+				when (tokenPairDto) {
+					is AppResult.Success -> {
+						call.respond(HttpStatusCode.OK, tokenPairDto.data)
+					}
+
+					is AppResult.Failure -> {
+						throw BusinessException(tokenPairDto.httpStatusCode, tokenPairDto.message)
+					}
+				}
+			}
+		}
+	}
+	rateLimit(RateLimitName("auth")) {
+		route("/auth/verify-email") {
+			get {
+				val token = call.request.queryParameters["token"]
+				if (token != null) {
+					val result = authService.verifyEmail(token)
+
+					when (result) {
+						is AppResult.Success -> {
+							call.respondText(
+								text = verificationSuccessPage(),
+								contentType = ContentType.Text.Html,
+								status = HttpStatusCode.OK
+							)
+						}
+
+						is AppResult.Failure -> {
+							call.respondText(
+								text = verificationFailurePage(result.message),
+								contentType = ContentType.Text.Html,
+								status = result.httpStatusCode
+							)
+						}
+					}
+				} else {
+					throw BusinessException(HttpStatusCode.BadRequest, "Missing token")
+				}
+			}
+		}
+	}
+
+	rateLimit(RateLimitName("auth-reset")) {
+		route("/auth/forgot-password") {
+			post {
+				val dto = call.receive<PasswordResetEmailDto>()
+				val result = authService.sendPasswordResetEmail(dto.email)
+
+				when (result) {
+					is AppResult.Success -> {
+						val messageDto = MessageDto("Password reset email sent.")
+						call.respond(HttpStatusCode.OK, messageDto)
+					}
+
+					is AppResult.Failure -> {
+						val messageDto = MessageDto("Password reset email not sent.")
+						call.respond(HttpStatusCode.OK, messageDto)
+					}
+				}
+			}
+		}
+	}
+
+	rateLimit(RateLimitName("auth-reset")) {
+		route("/auth/reset-password") {
+			get {
+				val token = call.request.queryParameters["token"]
+				if (token != null) {
+					try {
+						authService.passwordResetVerifier().verify(token)
+					} catch (e: JWTVerificationException) {
+						call.respondText(
+							text = verificationFailurePage("Invalid or expired reset token."),
+							contentType = ContentType.Text.Html,
+							status = HttpStatusCode.Unauthorized
+						)
+						return@get
+					}
+					val resource = call.resolveResource("static/auth/reset-password.html")
+					if (resource != null) {
+						call.respond(resource)
+					} else {
+						throw BusinessException(HttpStatusCode.InternalServerError, "Resource not found")
+					}
+				} else {
+					throw BusinessException(HttpStatusCode.BadRequest, "Missing reset token")
+				}
+			}
+			post {
+				val dto = call.receive<PasswordResetDto>()
+				val result = authService.resetPassword(dto.passwordResetToken, dto.newPassword)
+
+				when (result) {
+					is AppResult.Success -> {
+						call.respond(HttpStatusCode.OK, mapOf("message" to "Password has been successfully reset"))
+					}
+
+					is AppResult.Failure -> {
+						throw BusinessException(result.httpStatusCode, result.message)
+					}
 				}
 			}
 		}
 	}
 
 	authenticate("auth-jwt") {
-		route("/auth/logout") {
-			post {
-				val jwt = call.principal<JWTPrincipal>()
-				if (jwt != null) {
-					val id = UUID.fromString(jwt.subject)
-					val logoutResult = authService.logout(id)
+		rateLimit(RateLimitName("auth-logout")) {
+			route("/auth/logout") {
+				post {
+					val jwt = call.principal<JWTPrincipal>()
+					if (jwt != null) {
+						val id = UUID.fromString(jwt.subject)
+						val logoutResult = authService.logout(id)
 
-					when (logoutResult) {
-						is AppResult.Success -> {
-							call.respond(HttpStatusCode.OK, mapOf("message" to "Logged out successfully"))
-						}
+						when (logoutResult) {
+							is AppResult.Success -> {
+								call.respond(HttpStatusCode.OK, mapOf("message" to "Logged out successfully"))
+							}
 
-						is AppResult.Failure -> {
-							throw BusinessException(logoutResult.httpStatusCode, logoutResult.message)
+							is AppResult.Failure -> {
+								throw BusinessException(logoutResult.httpStatusCode, logoutResult.message)
+							}
 						}
+					} else {
+						throw BusinessException(HttpStatusCode.Unauthorized, "Invalid authentication")
 					}
-				} else {
-					throw BusinessException(HttpStatusCode.Unauthorized, "Invalid authentication")
 				}
 			}
 		}

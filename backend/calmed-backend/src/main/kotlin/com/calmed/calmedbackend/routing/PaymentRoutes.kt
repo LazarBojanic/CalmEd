@@ -1,5 +1,9 @@
 package com.calmed.calmedbackend.routing
 
+import io.ktor.server.plugins.ratelimit.rateLimit
+
+import io.ktor.server.plugins.ratelimit.RateLimitName
+
 import com.calmed.calmedbackend.error.exception.BusinessException
 import com.calmed.calmedbackend.model.AppResult
 import com.calmed.calmedbackend.model.dto.request.CreateCheckoutSessionDto
@@ -123,85 +127,97 @@ fun Route.paymentRoutes() {
                 }
             }
 
-            post("/checkout-session") {
-                val jwt = call.principal<JWTPrincipal>() ?: throw BusinessException(
-                    HttpStatusCode.Unauthorized,
-                    "Invalid authentication"
-                )
-                val userId = UUID.fromString(jwt.subject)
-                val dto = call.receive<CreateCheckoutSessionDto>()
-                when (val res = paymentService.createCheckoutSession(userId, dto)) {
-                    is AppResult.Success -> call.respond(HttpStatusCode.OK, res.data)
-                    is AppResult.Failure -> throw BusinessException(res.httpStatusCode, res.message)
+            rateLimit(RateLimitName("payment-create")) {
+                post("/checkout-session") {
+                    val jwt = call.principal<JWTPrincipal>() ?: throw BusinessException(
+                        HttpStatusCode.Unauthorized,
+                        "Invalid authentication"
+                    )
+                    val userId = UUID.fromString(jwt.subject)
+                    val dto = call.receive<CreateCheckoutSessionDto>()
+                    when (val res = paymentService.createCheckoutSession(userId, dto)) {
+                        is AppResult.Success -> call.respond(HttpStatusCode.OK, res.data)
+                        is AppResult.Failure -> throw BusinessException(res.httpStatusCode, res.message)
+                    }
                 }
             }
-            post("/paypal/create-order") {
-                val jwt = call.principal<JWTPrincipal>() ?: throw BusinessException(
-                    HttpStatusCode.Unauthorized,
-                    "Invalid authentication"
-                )
+            rateLimit(RateLimitName("payment-create")) {
+                post("/paypal/create-order") {
+                    val jwt = call.principal<JWTPrincipal>() ?: throw BusinessException(
+                        HttpStatusCode.Unauthorized,
+                        "Invalid authentication"
+                    )
 
-                val userId = UUID.fromString(jwt.subject)
+                    val userId = UUID.fromString(jwt.subject)
 
-                when (val res = paymentService.createPayPalOrder(userId)) {
-                    is AppResult.Success -> call.respond(HttpStatusCode.OK, res.data)
-                    is AppResult.Failure -> throw BusinessException(res.httpStatusCode, res.message)
-                }
-            }
-
-            post("/paypal/capture-order") {
-                val jwt = call.principal<JWTPrincipal>() ?: throw BusinessException(
-                    HttpStatusCode.Unauthorized,
-                    "Invalid authentication"
-                )
-
-                val userId = UUID.fromString(jwt.subject)
-                val dto = call.receive<CapturePayPalOrderDto>()
-
-                when (val res = paymentService.capturePayPalOrder(userId, dto)) {
-                    is AppResult.Success -> call.respond(HttpStatusCode.OK, res.data)
-                    is AppResult.Failure -> throw BusinessException(res.httpStatusCode, res.message)
+                    when (val res = paymentService.createPayPalOrder(userId)) {
+                        is AppResult.Success -> call.respond(HttpStatusCode.OK, res.data)
+                        is AppResult.Failure -> throw BusinessException(res.httpStatusCode, res.message)
+                    }
                 }
             }
 
-            post("/apple/verify") {
-                val jwt = call.principal<JWTPrincipal>() ?: throw BusinessException(
-                    HttpStatusCode.Unauthorized,
-                    "Invalid authentication"
-                )
-                val userId = UUID.fromString(jwt.subject)
-                val dto = call.receive<VerifyAppleReceiptDto>()
-                when (val res = paymentService.verifyApplePurchase(userId, dto)) {
-                    is AppResult.Success -> call.respond(HttpStatusCode.OK, res.data)
-                    is AppResult.Failure -> throw BusinessException(res.httpStatusCode, res.message)
+            rateLimit(RateLimitName("payment-verify")) {
+                post("/paypal/capture-order") {
+                    val jwt = call.principal<JWTPrincipal>() ?: throw BusinessException(
+                        HttpStatusCode.Unauthorized,
+                        "Invalid authentication"
+                    )
+
+                    val userId = UUID.fromString(jwt.subject)
+                    val dto = call.receive<CapturePayPalOrderDto>()
+
+                    when (val res = paymentService.capturePayPalOrder(userId, dto)) {
+                        is AppResult.Success -> call.respond(HttpStatusCode.OK, res.data)
+                        is AppResult.Failure -> throw BusinessException(res.httpStatusCode, res.message)
+                    }
                 }
             }
 
-            post("/google/verify") {
-                val jwt = call.principal<JWTPrincipal>() ?: throw BusinessException(
-                    HttpStatusCode.Unauthorized,
-                    "Invalid authentication"
-                )
-                val userId = UUID.fromString(jwt.subject)
-                val dto = call.receive<VerifyGoogleReceiptDto>()
-                when (val res = paymentService.verifyGooglePurchase(userId, dto)) {
-                    is AppResult.Success -> call.respond(HttpStatusCode.OK, res.data)
-                    is AppResult.Failure -> throw BusinessException(res.httpStatusCode, res.message)
+            rateLimit(RateLimitName("payment-verify")) {
+                post("/apple/verify") {
+                    val jwt = call.principal<JWTPrincipal>() ?: throw BusinessException(
+                        HttpStatusCode.Unauthorized,
+                        "Invalid authentication"
+                    )
+                    val userId = UUID.fromString(jwt.subject)
+                    val dto = call.receive<VerifyAppleReceiptDto>()
+                    when (val res = paymentService.verifyApplePurchase(userId, dto)) {
+                        is AppResult.Success -> call.respond(HttpStatusCode.OK, res.data)
+                        is AppResult.Failure -> throw BusinessException(res.httpStatusCode, res.message)
+                    }
                 }
             }
 
-            post("/stripe/verify-session") {
-                val jwt = call.principal<JWTPrincipal>() ?: throw BusinessException(
-                    HttpStatusCode.Unauthorized,
-                    "Invalid authentication"
-                )
-                val userId = UUID.fromString(jwt.subject)
-                val sessionId = call.request.queryParameters["sessionId"]
-                    ?: throw BusinessException(HttpStatusCode.BadRequest, "Missing sessionId")
-                
-                when (val res = paymentService.verifyStripeSession(userId, sessionId)) {
-                    is AppResult.Success -> call.respond(HttpStatusCode.OK, res.data)
-                    is AppResult.Failure -> throw BusinessException(res.httpStatusCode, res.message)
+            rateLimit(RateLimitName("payment-verify")) {
+                post("/google/verify") {
+                    val jwt = call.principal<JWTPrincipal>() ?: throw BusinessException(
+                        HttpStatusCode.Unauthorized,
+                        "Invalid authentication"
+                    )
+                    val userId = UUID.fromString(jwt.subject)
+                    val dto = call.receive<VerifyGoogleReceiptDto>()
+                    when (val res = paymentService.verifyGooglePurchase(userId, dto)) {
+                        is AppResult.Success -> call.respond(HttpStatusCode.OK, res.data)
+                        is AppResult.Failure -> throw BusinessException(res.httpStatusCode, res.message)
+                    }
+                }
+            }
+
+            rateLimit(RateLimitName("payment-verify")) {
+                post("/stripe/verify-session") {
+                    val jwt = call.principal<JWTPrincipal>() ?: throw BusinessException(
+                        HttpStatusCode.Unauthorized,
+                        "Invalid authentication"
+                    )
+                    val userId = UUID.fromString(jwt.subject)
+                    val sessionId = call.request.queryParameters["sessionId"]
+                        ?: throw BusinessException(HttpStatusCode.BadRequest, "Missing sessionId")
+
+                    when (val res = paymentService.verifyStripeSession(userId, sessionId)) {
+                        is AppResult.Success -> call.respond(HttpStatusCode.OK, res.data)
+                        is AppResult.Failure -> throw BusinessException(res.httpStatusCode, res.message)
+                    }
                 }
             }
         }

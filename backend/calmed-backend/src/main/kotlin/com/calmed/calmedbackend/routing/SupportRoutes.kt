@@ -1,5 +1,9 @@
 package com.calmed.calmedbackend.routing
 
+import io.ktor.server.plugins.ratelimit.rateLimit
+
+import io.ktor.server.plugins.ratelimit.RateLimitName
+
 import com.calmed.calmedbackend.config.EmailConfig
 import com.calmed.calmedbackend.error.exception.BusinessException
 import com.calmed.calmedbackend.model.AppResult
@@ -22,30 +26,32 @@ fun Route.supportRoutes() {
     val authService by inject<IAuthService>()
     val userService by inject<IUserService>()
     authenticate("auth-jwt") {
-        route("/support") {
-            post("/message") {
-                val request = call.receive<SupportMessageRequest>()
+        rateLimit(RateLimitName("support")) {
+            route("/support") {
+                post("/message") {
+                    val request = call.receive<SupportMessageRequest>()
 
-                val subject = request.subject.take(MAX_SUBJECT_LENGTH)
-                val message = request.message.take(MAX_MESSAGE_LENGTH)
+                    val subject = request.subject.take(MAX_SUBJECT_LENGTH)
+                    val message = request.message.take(MAX_MESSAGE_LENGTH)
 
-                val subjectId = call.requireSubjectId()
-                val user = when (val userResult = userService.getById(subjectId)) {
-                    is AppResult.Success -> userResult.data
-                    is AppResult.Failure -> throw BusinessException(userResult.httpStatusCode, "User not found.")
+                    val subjectId = call.requireSubjectId()
+                    val user = when (val userResult = userService.getById(subjectId)) {
+                        is AppResult.Success -> userResult.data
+                        is AppResult.Failure -> throw BusinessException(userResult.httpStatusCode, "User not found.")
+                    }
+
+                    authService.sendEmail(
+                        from = user.email,
+                        to = emailConfig.supportEmail,
+                        subject = subject,
+                        body = message
+                    )
+
+                    call.respond(
+                        HttpStatusCode.OK,
+                        SupportMessageResponse(success = true, message = "Email sent successfully.")
+                    )
                 }
-
-                authService.sendEmail(
-                    from = user.email,
-                    to = emailConfig.supportEmail,
-                    subject = subject,
-                    body = message
-                )
-
-                call.respond(
-                    HttpStatusCode.OK,
-                    SupportMessageResponse(success = true, message = "Email sent successfully.")
-                )
             }
         }
     }
