@@ -11,7 +11,9 @@ import com.calmed.calmedbackend.repository.specification.IStoreEntitlementReposi
 import com.calmed.calmedbackend.service.specification.IAccountDeletionService
 import io.ktor.http.HttpStatusCode
 import org.slf4j.LoggerFactory
-import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import java.util.UUID
 import com.calmed.calmedbackend.database.lockUserSession
 import com.calmed.calmedbackend.database.withSessionTransaction
@@ -24,13 +26,12 @@ class AccountDeletionService(
     private val userInfoTicsRepository: IUserInfoTicsRepository,
     private val userProgramRepository: IUserProgramRepository,
     private val userExerciseProgressRepository: IUserExerciseProgressRepository,
-    private val storeEntitlementRepository: IStoreEntitlementRepository
-) : IAccountDeletionService {
+    private val storeEntitlementRepository: IStoreEntitlementRepository, private val profileImages: ProfileImageStorage = ProfileImageStorage()) : IAccountDeletionService {
 
     private val logger = LoggerFactory.getLogger(AccountDeletionService::class.java)
 
-    override suspend fun deleteAccount(userId: UUID): AppResult<Unit> {
-        return try {
+    override suspend fun deleteAccount(userId: UUID): AppResult<Unit> = withContext(Dispatchers.IO + NonCancellable) {
+        try {
             val deleted = withSessionTransaction {
 
                 lockUserSession(userId)
@@ -57,13 +58,13 @@ class AccountDeletionService(
                     )
                 }
 
-                AppResult.Success(user.profileImageUrl)
+                AppResult.Success(Unit)
             }
 
-            if (deleted is AppResult.Failure) return deleted
+            if (deleted is AppResult.Failure) return@withContext deleted
 
-            (deleted as AppResult.Success).data?.let { profileImageUrl ->
-                deleteProfileImageFile(profileImageUrl)
+            withContext(Dispatchers.IO + NonCancellable) {
+                profileImages.deleteAll(userId)
             }
 
             AppResult.Success(Unit)
@@ -77,23 +78,6 @@ class AccountDeletionService(
                 HttpStatusCode.InternalServerError,
                 "Failed to delete account."
             )
-        }
-    }
-    private fun deleteProfileImageFile(profileImageUrl: String) {
-        if (!profileImageUrl.startsWith("/uploads/profile/")) {
-            return
-        }
-        val fileName = profileImageUrl.removePrefix("/uploads/profile/")
-        if (fileName.isBlank() || fileName.contains('/') || fileName.contains('\\')) {
-            return
-        }
-        try {
-            val file = File("uploads/profile", fileName)
-            if (file.exists() && file.isFile) {
-                file.delete()
-            }
-        } catch (e: Exception) {
-            logger.warn("Could not delete profile image '{}'", profileImageUrl, e)
         }
     }
 }

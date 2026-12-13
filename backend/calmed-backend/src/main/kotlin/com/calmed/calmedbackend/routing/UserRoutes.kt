@@ -24,7 +24,12 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.utils.io.readAvailable
 import org.koin.ktor.ext.inject
-import java.io.File
+import com.calmed.calmedbackend.service.implementation.ProfileImageStorage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.Locale
 import java.util.UUID
 
 fun Route.userRoutes() {
@@ -60,110 +65,66 @@ fun Route.userRoutes() {
 				}
 			}
 
-			post("/profile-image") {
+         post("/profile-image") {
+            val jwt = call.principal<JWTPrincipal>()
+                ?: throw BusinessException(HttpStatusCode.Unauthorized, "Invalid authentication")
+            val userId = UUID.fromString(jwt.subject)
+            var stagedFile: Path? = null
+            var imageExtension: String? = null
 
-				val jwt = call.principal<JWTPrincipal>()
-					?: throw BusinessException(
-						HttpStatusCode.Unauthorized,
-						"Invalid authentication"
-					)
+            try {
+                val multipart = call.receiveMultipart()
+                multipart.forEachPart { part ->
+                    try {
+                        if (part is PartData.FileItem) {
+                            if (stagedFile != null) {
+                                throw BusinessException(HttpStatusCode.BadRequest, "Only one image is allowed")
+                            }
+                            val extension = (part.originalFileName ?: "profile.jpg")
+                                .substringAfterLast('.', "").lowercase(Locale.ROOT)
+                            if (extension !in ProfileImageStorage.allowedExtensions) {
+                                throw BusinessException(HttpStatusCode.BadRequest, "Unsupported image format")
+                            }
+                            val temp = Files.createTempFile("calmed-profile-", ".tmp")
+                            stagedFile = temp
+                            imageExtension = extension
+                            val channel = part.provider()
+                            withContext(Dispatchers.IO) {
+                                Files.newOutputStream(temp).buffered().use { output ->
+                                    val buffer = ByteArray(8192)
+                                    var total = 0L
+                                    while (!channel.isClosedForRead) {
+                                        val read = channel.readAvailable(buffer)
+                                        if (read < 0) break
+                                        if (read > 0) {
+                                            total += read
+                                            if (total > 10L * 1024 * 1024) {
+                                                throw BusinessException(HttpStatusCode.PayloadTooLarge, "Image exceeds 10 MB")
+                                            }
+                                            output.write(buffer, 0, read)
+                                        }
+                                    }
+                                    if (total == 0L) {
+                                        throw BusinessException(HttpStatusCode.BadRequest, "Image file is empty")
+                                    }
+                                }
+                            }
+                        }
+                    } finally {
+                        part.release()
+                    }
+                }
 
-				val userId = UUID.fromString(jwt.subject)
-
-				val multipart = call.receiveMultipart()
-
-				var savedFileName: String? = null
-
-				multipart.forEachPart { part ->
-
-					if (part is PartData.FileItem) {
-
-						val originalFileName =
-							part.originalFileName ?: "profile.jpg"
-
-						val extension =
-							originalFileName
-								.substringAfterLast('.', "jpg")
-								.lowercase()
-
-						val allowedExtensions =
-							setOf("jpg", "jpeg", "png", "webp")
-
-						if (extension !in allowedExtensions) {
-							part.release()
-
-							throw BusinessException(
-								HttpStatusCode.BadRequest,
-								"Unsupported image format"
-							)
-						}
-
-						val uploadsDir =
-							File("uploads/profile")
-
-						if (!uploadsDir.exists()) {
-							uploadsDir.mkdirs()
-						}
-
-						val fileName =
-							"${userId}_${System.currentTimeMillis()}.$extension"
-
-						val file =
-							File(
-								uploadsDir,
-								fileName
-							)
-
-						val channel = part.provider()
-
-						file.outputStream().buffered().use { output ->
-							val buffer = ByteArray(8192)
-
-							while (!channel.isClosedForRead) {
-								val read = channel.readAvailable(buffer)
-
-								if (read > 0) {
-									output.write(buffer, 0, read)
-								}
-							}
-						}
-
-						savedFileName = fileName
-					}
-
-					part.release()
-				}
-
-				if (savedFileName == null) {
-					throw BusinessException(
-						HttpStatusCode.BadRequest,
-						"Image file is missing"
-					)
-				}
-
-				val profileImageUrl =
-					"/uploads/profile/$savedFileName"
-
-				val result =
-					userService.updateProfileImage(
-						userId = userId,
-						profileImageUrl = profileImageUrl
-					)
-
-				when (result) {
-					is AppResult.Success<UserJoined> -> {
-						call.respond(
-							HttpStatusCode.OK,
-							result.data.toDto()
-						)
-					}
-
-					is AppResult.Failure -> {
-						throw BusinessException(result.httpStatusCode, result.message)
-					}
-				}
-			}
-
+                val temp = stagedFile
+                    ?: throw BusinessException(HttpStatusCode.BadRequest, "Image file is missing")
+                when (val result = userService.updateProfileImage(userId, temp, checkNotNull(imageExtension))) {
+                    is AppResult.Success -> call.respond(HttpStatusCode.OK, result.data.toDto())
+                    is AppResult.Failure -> throw BusinessException(result.httpStatusCode, result.message)
+                }
+            } finally {
+                stagedFile?.let { ProfileImageStorage.discardStaged(it) }
+            }
+         }
 			get("/{id}") {
 				val idParam = call.parameters["id"]
 

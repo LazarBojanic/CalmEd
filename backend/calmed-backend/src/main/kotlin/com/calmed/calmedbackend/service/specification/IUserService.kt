@@ -3,6 +3,7 @@ package com.calmed.calmedbackend.service.specification
 import com.calmed.calmedbackend.model.AppResult
 import com.calmed.calmedbackend.model.joined.UserJoined
 import com.calmed.calmedbackend.model.raw.user.User
+import java.nio.file.Path
 import java.util.UUID
 
 interface IUserService {
@@ -16,8 +17,6 @@ interface IUserService {
   suspend fun setConfirmOverEighteen(id: UUID, confirmOverEighteen: Boolean): AppResult<UserJoined>
   suspend fun updateProfileImage(
 		userId: UUID,
-		profileImageUrl: String
+		stagedFile: Path, extension: String
 	): AppResult<UserJoined>
 }
-
-

@@ -9,12 +9,17 @@ import com.calmed.calmedbackend.model.raw.user.User
 import com.calmed.calmedbackend.repository.specification.IUserRepository
 import com.calmed.calmedbackend.service.specification.IUserService
 import io.ktor.http.HttpStatusCode
+import com.calmed.calmedbackend.database.lockUserSession
+import com.calmed.calmedbackend.database.withSessionTransaction
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import java.nio.file.Path
 import java.time.Instant
 import java.util.UUID
 
 class UserService(
-	private val userRepository: IUserRepository
-) : IUserService {
+	private val userRepository: IUserRepository, private val profileImages: ProfileImageStorage = ProfileImageStorage()) : IUserService {
 
 	override suspend fun getAll(): AppResult<List<UserJoined>> {
 		return withTransaction {
@@ -78,21 +83,34 @@ class UserService(
 	}
 
 	override suspend fun updateProfileImage(
-		userId: UUID,
-		profileImageUrl: String
-	): AppResult<UserJoined> {
-		return withResultTransaction {
-			val user = userRepository.findById(userId)
-				?: return@withResultTransaction AppResult.Failure(HttpStatusCode.NotFound, "User not found.")
-
-			val updatedUser = user.copy(
-				profileImageUrl = profileImageUrl,
-				updatedAt = Instant.now()
-			)
-
-			val updated = userRepository.update(updatedUser)
-			if (updated != null) AppResult.Success(updated.join())
-			else AppResult.Failure(HttpStatusCode.BadRequest, "Failed to update profile image.")
-		}
-	}
+        userId: UUID,
+        stagedFile: Path,
+        extension: String
+    ): AppResult<UserJoined> = withContext(Dispatchers.IO + NonCancellable) {
+        var publishedUrl: String? = null
+        // Keep the database transition and publication serialized with account deletion.
+        // In case of an ambiguous commit exception do not remove a possibly active file.
+        val result = withSessionTransaction<Pair<UserJoined, String?>> {
+            lockUserSession(userId)
+            val user = userRepository.findById(userId)
+                ?: return@withSessionTransaction AppResult.Failure(HttpStatusCode.NotFound, "User not found.")
+            val url = publishedUrl ?: profileImages.publish(userId, stagedFile, extension)
+                .also { publishedUrl = it }
+            val updated = userRepository.update(
+                user.copy(profileImageUrl = url, updatedAt = Instant.now())
+            ) ?: return@withSessionTransaction AppResult.Failure(HttpStatusCode.BadRequest, "Failed to update profile image.")
+            AppResult.Success(updated.join() to user.profileImageUrl)
+        }
+        when (result) {
+            is AppResult.Success -> {
+                val (updated, previousUrl) = result.data
+                if (previousUrl != publishedUrl) profileImages.deleteOwnedUrl(userId, previousUrl)
+                AppResult.Success(updated)
+            }
+            is AppResult.Failure -> {
+                profileImages.deleteOwnedUrl(userId, publishedUrl)
+                result
+            }
+        }
+    }
 }
