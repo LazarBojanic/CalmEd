@@ -54,12 +54,32 @@ import calmedtics.shared.generated.resources.secure_payment
 import com.calmed.calmedtics.theme.appBackgroundGradient
 import com.calmed.calmedtics.ui.component.AppButton
 import com.calmed.calmedtics.viewmodel.PaymentViewModel
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import calmedtics.shared.generated.resources.cancel
+import calmedtics.shared.generated.resources.delete
+import calmedtics.shared.generated.resources.delete_account
+import calmedtics.shared.generated.resources.delete_account_message
+import calmedtics.shared.generated.resources.delete_confirm_hint
+import calmedtics.shared.generated.resources.delete_confirm_word
+import calmedtics.shared.generated.resources.deleting
+import calmedtics.shared.generated.resources.session_delete_account_failed
+import com.calmed.calmedtics.viewmodel.SessionViewModel
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
 
 @Composable
 fun PaymentScreen(
     onPaid: () -> Unit,
+    onAccountDeleted: () -> Unit,
+    sessionViewModel: SessionViewModel,
     onLogout: () -> Unit = {},
     viewModel: PaymentViewModel = koinViewModel()
 ) {
@@ -77,8 +97,18 @@ fun PaymentScreen(
     val fallbackPay = stringResource(Res.string.pay_button_generic)
     val restoreLabel = stringResource(Res.string.restore_purchase)
 
-    LaunchedEffect(paid) {
-        if (paid) onPaid()
+    val scope = rememberCoroutineScope()
+    var showDeleteDialog by remember { mutableStateOf(false) }
+    var deleteConfirmText by remember { mutableStateOf("") }
+    var isDeleting by remember { mutableStateOf(false) }
+    var accountDeleted by remember { mutableStateOf(false) }
+    var deleteError by remember { mutableStateOf<String?>(null) }
+    val deleteFailedMessage = stringResource(Res.string.session_delete_account_failed)
+
+    // An automatic purchase restore must not navigate away from the confirmation
+    // dialog or navigate to the paid program after account deletion.
+    LaunchedEffect(paid, showDeleteDialog, isDeleting, accountDeleted) {
+        if (paid && !showDeleteDialog && !isDeleting && !accountDeleted) onPaid()
     }
 
     Box(
@@ -155,7 +185,7 @@ fun PaymentScreen(
                 } else {
                     priceLabel?.let { stringResource(Res.string.pay_button, it) } ?: fallbackPay
                 },
-                enabled = !loading,
+                enabled = !loading && !showDeleteDialog && !isDeleting && !accountDeleted,
                 onClick = { viewModel.startNativePayment() }
             )
 
@@ -165,16 +195,30 @@ fun PaymentScreen(
                 } else {
                     restoreLabel
                 },
-                enabled = !loading,
+                enabled = !loading && !showDeleteDialog && !isDeleting && !accountDeleted,
                 onClick = { viewModel.restorePurchase() }
             )
 
             AppButton(
                 text = stringResource(Res.string.logout),
-                enabled = !loading,
+                enabled = !loading && !showDeleteDialog && !isDeleting && !accountDeleted,
                 onClick = { onLogout() }
             )
 
+            TextButton(
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !isDeleting && !accountDeleted,
+                onClick = {
+                    deleteConfirmText = ""
+                    deleteError = null
+                    showDeleteDialog = true
+                }
+            ) {
+                Text(
+                    text = stringResource(Res.string.delete_account),
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
             info?.let { infoText ->
                 Text(
                     text = infoText,
@@ -193,5 +237,85 @@ fun PaymentScreen(
                 )
             }
         }
+    }
+
+    if (showDeleteDialog) {
+        val confirmWord = stringResource(Res.string.delete_confirm_word)
+        AlertDialog(
+            onDismissRequest = {
+                if (!isDeleting) {
+                    showDeleteDialog = false
+                    deleteError = null
+                }
+            },
+            title = { Text(stringResource(Res.string.delete_account)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(Res.string.delete_account_message))
+                    TextField(
+                        value = deleteConfirmText,
+                        onValueChange = { deleteConfirmText = it },
+                        label = { Text(stringResource(Res.string.delete_confirm_hint)) },
+                        enabled = !isDeleting,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    deleteError?.let {
+                        Text(
+                            text = it,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isDeleting && !accountDeleted && deleteConfirmText == confirmWord,
+                    onClick = {
+                        if (!isDeleting && !accountDeleted && deleteConfirmText == confirmWord) {
+                            isDeleting = true
+                            deleteError = null
+                            scope.launch {
+                                try {
+                                    val ok = withContext(NonCancellable) {
+                                        sessionViewModel.deleteAccount()
+                                    }
+                                    if (ok) {
+                                        accountDeleted = true
+                                        showDeleteDialog = false
+                                        onAccountDeleted()
+                                    } else {
+                                        deleteError = sessionViewModel.error.value ?: deleteFailedMessage
+                                    }
+                                } finally {
+                                    isDeleting = false
+                                }
+                            }
+                        }
+                    }
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (isDeleting) Res.string.deleting else Res.string.delete
+                        ),
+                        color = if (isDeleting || deleteConfirmText != confirmWord)
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isDeleting,
+                    onClick = {
+                        showDeleteDialog = false
+                        deleteError = null
+                    }
+                ) {
+                    Text(stringResource(Res.string.cancel))
+                }
+            }
+        )
     }
 }

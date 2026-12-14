@@ -441,7 +441,13 @@ val appNavigationModule = module {
 		val scope = rememberCoroutineScope()
 
 		PaymentScreen(
-			onPaid = {
+			sessionViewModel = session,
+                     onAccountDeleted = {
+                             scope.launch {
+                                     navigator.resetTo(AppRoute.Login)
+                             }
+                     },
+                     onPaid = {
 				scope.launch {
 					navigator.resetTo(session.nextRouteOrNull() ?: AppRoute.Login)
 				}
