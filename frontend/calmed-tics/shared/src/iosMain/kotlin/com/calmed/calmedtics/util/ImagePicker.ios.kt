@@ -8,6 +8,14 @@ import platform.Foundation.NSData
 import platform.UIKit.UIApplication
 import platform.UIKit.UIImage
 import platform.UIKit.UIImageJPEGRepresentation
+import kotlinx.cinterop.useContents
+import platform.CoreGraphics.CGRectMake
+import platform.CoreGraphics.CGSizeMake
+import platform.UIKit.UIColor
+import platform.UIKit.UIRectFill
+import platform.UIKit.UIGraphicsBeginImageContextWithOptions
+import platform.UIKit.UIGraphicsEndImageContext
+import platform.UIKit.UIGraphicsGetImageFromCurrentImageContext
 import platform.UIKit.UIImagePickerController
 import platform.UIKit.UIImagePickerControllerDelegateProtocol
 import platform.UIKit.UIImagePickerControllerEditedImage
@@ -63,7 +71,7 @@ private class IosImagePickerDelegate(
         try {
             val image = (didFinishPickingMediaWithInfo[UIImagePickerControllerEditedImage]
                 ?: didFinishPickingMediaWithInfo[UIImagePickerControllerOriginalImage]) as? UIImage
-            val nsData: NSData? = image?.let { UIImageJPEGRepresentation(it, 0.9) }
+            val nsData: NSData? = image?.let { optimizeProfileImage(it) }
             val bytes = nsData?.toByteArray()
             onImageSelected(bytes)
         } catch (e: Exception) {
@@ -93,4 +101,32 @@ private fun NSData.toByteArray(): ByteArray {
             memcpy(pinned.addressOf(0), this@toByteArray.bytes, this@toByteArray.length)
         }
     }
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun optimizeProfileImage(image: UIImage): NSData? {
+    // UIKit's image size is expressed in points; use the actual pixel size.
+    val (pointWidth, pointHeight) = image.size.useContents { width to height }
+    val pixelWidth = pointWidth * image.scale
+    val pixelHeight = pointHeight * image.scale
+    if (pixelWidth <= 0.0 || pixelHeight <= 0.0) return null
+    val factor = minOf(1.0, 1024.0 / maxOf(pixelWidth, pixelHeight))
+    val width = kotlin.math.round(pixelWidth * factor).coerceAtLeast(1.0)
+    val height = kotlin.math.round(pixelHeight * factor).coerceAtLeast(1.0)
+    val rect = CGRectMake(0.0, 0.0, width, height)
+
+    // A scale of 1 means the requested dimensions are the output pixel dimensions.
+    // Drawing the UIImage normalizes orientation and leaves the original metadata behind.
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(width, height), true, 1.0)
+    val rendered = try {
+        UIColor.whiteColor.setFill()
+        UIRectFill(rect)
+        image.drawInRect(rect)
+        UIGraphicsGetImageFromCurrentImageContext()
+    } finally {
+        UIGraphicsEndImageContext()
+    } ?: return null
+
+    val data = UIImageJPEGRepresentation(rendered, 0.8) ?: return null
+    return data.takeIf { it.length.toLong() in 1L..(2L * 1024 * 1024) }
 }

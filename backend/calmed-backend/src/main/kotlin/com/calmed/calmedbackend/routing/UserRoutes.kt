@@ -25,12 +25,14 @@ import io.ktor.server.routing.route
 import io.ktor.utils.io.readAvailable
 import org.koin.ktor.ext.inject
 import com.calmed.calmedbackend.service.implementation.ProfileImageStorage
+import com.calmed.calmedbackend.service.implementation.ProfileImageProcessor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.Locale
 import java.util.UUID
+
+private val profileImageProcessingDispatcher = Dispatchers.IO.limitedParallelism(2)
 
 fun Route.userRoutes() {
 	val userService by inject<IUserService>()
@@ -70,7 +72,7 @@ fun Route.userRoutes() {
                 ?: throw BusinessException(HttpStatusCode.Unauthorized, "Invalid authentication")
             val userId = UUID.fromString(jwt.subject)
             var stagedFile: Path? = null
-            var imageExtension: String? = null
+              var normalizedFile: Path? = null
 
             try {
                 val multipart = call.receiveMultipart()
@@ -80,14 +82,8 @@ fun Route.userRoutes() {
                             if (stagedFile != null) {
                                 throw BusinessException(HttpStatusCode.BadRequest, "Only one image is allowed")
                             }
-                            val extension = (part.originalFileName ?: "profile.jpg")
-                                .substringAfterLast('.', "").lowercase(Locale.ROOT)
-                            if (extension !in ProfileImageStorage.allowedExtensions) {
-                                throw BusinessException(HttpStatusCode.BadRequest, "Unsupported image format")
-                            }
                             val temp = Files.createTempFile("calmed-profile-", ".tmp")
                             stagedFile = temp
-                            imageExtension = extension
                             val channel = part.provider()
                             withContext(Dispatchers.IO) {
                                 Files.newOutputStream(temp).buffered().use { output ->
@@ -98,7 +94,7 @@ fun Route.userRoutes() {
                                         if (read < 0) break
                                         if (read > 0) {
                                             total += read
-                                            if (total > 10L * 1024 * 1024) {
+                                            if (total > ProfileImageProcessor.MAX_UPLOAD_BYTES) {
                                                 throw BusinessException(HttpStatusCode.PayloadTooLarge, "Image exceeds 10 MB")
                                             }
                                             output.write(buffer, 0, read)
@@ -117,12 +113,23 @@ fun Route.userRoutes() {
 
                 val temp = stagedFile
                     ?: throw BusinessException(HttpStatusCode.BadRequest, "Image file is missing")
-                when (val result = userService.updateProfileImage(userId, temp, checkNotNull(imageExtension))) {
+                  val normalized = try {
+                      withContext(profileImageProcessingDispatcher) {
+                          ProfileImageProcessor.normalize(temp).also { normalizedFile = it }
+                      }
+                  } catch (e: ProfileImageProcessor.InvalidImageException) {
+                      throw BusinessException(
+                          if (e.isTooLarge()) HttpStatusCode.PayloadTooLarge else HttpStatusCode.BadRequest,
+                          e.message ?: "Invalid image"
+                      )
+                  }
+                  when (val result = userService.updateProfileImage(userId, normalized, "jpg")) {
                     is AppResult.Success -> call.respond(HttpStatusCode.OK, result.data.toDto())
                     is AppResult.Failure -> throw BusinessException(result.httpStatusCode, result.message)
                 }
             } finally {
-                stagedFile?.let { ProfileImageStorage.discardStaged(it) }
+                  normalizedFile?.let { ProfileImageStorage.discardStaged(it) }
+                  stagedFile?.let { ProfileImageStorage.discardStaged(it) }
             }
          }
 			get("/{id}") {
