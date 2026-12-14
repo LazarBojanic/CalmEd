@@ -68,15 +68,32 @@ class PaymentService(
 ) : IPaymentService {
     private val logger = LoggerFactory.getLogger(PaymentService::class.java)
 
-    private companion object {
-        val ALLOWED_REDIRECT_HOSTS = setOf(
+    companion object {
+        private val ALLOWED_REDIRECT_HOSTS = setOf(
+            "calmed-tics.com",
+            "www.calmed-tics.com",
             "calm-ed.com",
-            "calm-ed.org",
-            "calm-ed.net",
-            "calm-ed.edu",
-            "hostingersite.com",
-            "localhost"
+            "www.calm-ed.com",
+            "mediumseagreen-goat-237667.hostingersite.com"
         )
+
+        internal fun isAllowedRedirectUrl(url: String): Boolean {
+            if (url.isBlank()) return false
+
+            return try {
+                val uri = URI(url)
+                val host = uri.host?.lowercase()
+
+                uri.scheme.equals("https", ignoreCase = true) &&
+                        host != null &&
+                        host in ALLOWED_REDIRECT_HOSTS &&
+                        uri.userInfo == null &&
+                        (uri.port == -1 || uri.port == 443)
+
+            } catch (e: Exception) {
+                false
+            }
+        }
     }
 
     init {
@@ -264,24 +281,6 @@ class PaymentService(
         }
 
         return expected.isNotBlank() && productId == expected
-    }
-
-    private fun isAllowedRedirectUrl(url: String): Boolean {
-        if (url.isBlank()) return false
-        return try {
-            val uri = URI(url)
-            val host = uri.host?.lowercase()
-            when (uri.scheme?.lowercase()) {
-                "calmed" -> true
-                "https" -> host != null && (
-                    host in ALLOWED_REDIRECT_HOSTS ||
-                        ALLOWED_REDIRECT_HOSTS.any { host == it || host.endsWith(".$it") }
-                    )
-                else -> false
-            }
-        } catch (e: Exception) {
-            false
-        }
     }
 
     private suspend fun userEmail(userId: UUID): String? {

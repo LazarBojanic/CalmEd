@@ -28,14 +28,16 @@ fun Application.configureHTTP() {
 		allowHost("appleid.apple.com", listOf("https"))
 
 		allowHost("api.calm-ed.com", listOf("https"))
-		allowHost("api.calm-ed.org", listOf("https"))
-		allowHost("api.calm-ed.net", listOf("https"))
-		allowHost("api.calm-ed.edu", listOf("https"))
+
+		allowHost("calmed-tics.com", listOf("https"))
+		allowHost("www.calmed-tics.com", listOf("https"))
+
+// Temporary legacy domains until website migration is complete
 		allowHost("calm-ed.com", listOf("https"))
-		allowHost("calm-ed.org", listOf("https"))
-		allowHost("calm-ed.net", listOf("https"))
-		allowHost("calm-ed.edu", listOf("https"))
-		allowHost("mediumseagreen-goat-237667.hostingersite.com", schemes = listOf("https"))
+		allowHost(
+			"mediumseagreen-goat-237667.hostingersite.com",
+			listOf("https")
+		)
 
 		if(ktorConfig.development){
 			allowHost("localhost:3000", listOf("http"))
