@@ -9,7 +9,9 @@ import org.jetbrains.exposed.v1.javatime.timestamp
 import java.time.Instant
 
 object UserProgramTable : UUIDTable("user_program") {
-	val userId = javaUUID("user_id").references(UserTable.id)
+	val userId = javaUUID("user_id")
+		.references(UserTable.id)
+		.uniqueIndex("user_program_user_id_unique")
 	val startDate = date("start_date")
 	val endDate = date("end_date").nullable()
 	val timezone = text("timezone").nullable()

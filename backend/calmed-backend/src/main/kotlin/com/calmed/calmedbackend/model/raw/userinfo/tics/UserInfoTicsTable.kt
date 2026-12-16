@@ -7,7 +7,9 @@ import org.jetbrains.exposed.v1.javatime.CurrentTimestamp
 import org.jetbrains.exposed.v1.javatime.timestamp
 
 object UserInfoTicsTable : UUIDTable(name = "user_info_tics") {
-	val userId = javaUUID("user_id").references(UserTable.id)
+	val userId = javaUUID("user_id")
+		.references(UserTable.id)
+		.uniqueIndex("user_info_tics_user_id_unique")
 	val preferredName = varchar("preferred_name", 255).nullable()
 	val age = integer("age").nullable()
 	val stressLevel = integer("stress_level").nullable()

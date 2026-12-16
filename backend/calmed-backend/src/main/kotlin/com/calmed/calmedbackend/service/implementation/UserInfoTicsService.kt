@@ -12,6 +12,7 @@ import com.calmed.calmedbackend.service.specification.IUserInfoTicsService
 import com.calmed.calmedbackend.service.specification.IUserService
 import io.ktor.http.HttpStatusCode
 import java.util.UUID
+import com.calmed.calmedbackend.database.withUserRecordTransaction
 
 class UserInfoTicsService(private val userInfoTicsRepository: IUserInfoTicsRepository,
                                private val userService: IUserService
@@ -52,19 +53,29 @@ class UserInfoTicsService(private val userInfoTicsRepository: IUserInfoTicsRepos
 		}
 	}
 
-	override suspend fun getByUserId(userId: UUID): AppResult<UserInfoTicsJoined> {
-		return withResultTransaction {
+	override suspend fun getByUserId(
+		userId: UUID
+	): AppResult<UserInfoTicsJoined> {
+		return withUserRecordTransaction(userId) {
 			val userResult = userService.getById(userId)
+
 			val user = when (userResult) {
 				is AppResult.Success -> userResult.data
-				is AppResult.Failure -> return@withResultTransaction AppResult.Failure(
-					userResult.httpStatusCode, "Failed to retrieve user. ${userResult.message}"
+				is AppResult.Failure ->
+					return@withUserRecordTransaction AppResult.Failure(
+						userResult.httpStatusCode,
+						"Failed to retrieve user. ${userResult.message}"
+					)
+			}
+
+			val existing = userInfoTicsRepository.findByUserId(userId)
+
+			if (existing != null) {
+				return@withUserRecordTransaction AppResult.Success(
+					existing.join(user)
 				)
 			}
-			val existing = userInfoTicsRepository.findByUserId(userId)
-			if (existing != null) {
-				return@withResultTransaction AppResult.Success(existing.join(user))
-			}
+
 			val createdRaw = UserInfoTics.createNew(
 				userId = userId,
 				preferredName = null,
@@ -75,22 +86,44 @@ class UserInfoTicsService(private val userInfoTicsRepository: IUserInfoTicsRepos
 				ticDuration = null,
 				goal = null
 			)
-			create(createdRaw)
+
+			val created = userInfoTicsRepository.create(createdRaw)
+				?: return@withUserRecordTransaction AppResult.Failure(
+					HttpStatusCode.Conflict,
+					"Failed to create user info."
+				)
+
+			AppResult.Success(created.join(user))
 		}
 	}
 
-	override suspend fun create(userInfoTics: UserInfoTics): AppResult<UserInfoTicsJoined> {
-		return withResultTransaction {
-			val created = userInfoTicsRepository.create(userInfoTics) ?: return@withResultTransaction AppResult.Failure(
-				HttpStatusCode.NotFound,
-				"Failed to create user info."
-			)
-			val userResult = userService.getById(created.userId)
-			when (userResult) {
-				is AppResult.Success -> AppResult.Success(created.join(userResult.data))
-				is AppResult.Failure -> AppResult.Failure(
-					userResult.httpStatusCode, "Failed to retrieve user. ${userResult.message}"
+	override suspend fun create(
+		userInfoTics: UserInfoTics
+	): AppResult<UserInfoTicsJoined> {
+		return withUserRecordTransaction(userInfoTics.userId) {
+
+			if (userInfoTicsRepository.findByUserId(userInfoTics.userId) != null) {
+				return@withUserRecordTransaction AppResult.Failure(
+					HttpStatusCode.Conflict,
+					"User info already exists."
 				)
+			}
+
+			val created = userInfoTicsRepository.create(userInfoTics)
+				?: return@withUserRecordTransaction AppResult.Failure(
+					HttpStatusCode.Conflict,
+					"Failed to create user info."
+				)
+
+			when (val userResult = userService.getById(created.userId)) {
+				is AppResult.Success ->
+					AppResult.Success(created.join(userResult.data))
+
+				is AppResult.Failure ->
+					AppResult.Failure(
+						userResult.httpStatusCode,
+						"Failed to retrieve user. ${userResult.message}"
+					)
 			}
 		}
 	}

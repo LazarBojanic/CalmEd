@@ -11,6 +11,7 @@ import com.calmed.calmedbackend.service.specification.IUserProgramService
 import com.calmed.calmedbackend.service.specification.IUserService
 import io.ktor.http.HttpStatusCode
 import java.util.UUID
+import com.calmed.calmedbackend.database.withUserRecordTransaction
 
 class UserProgramService(
 	private val repository: IUserProgramRepository,
@@ -54,12 +55,33 @@ class UserProgramService(
 		}
 	}
 
-	override suspend fun create(userProgram: UserProgram): AppResult<UserProgramJoined> {
-		return withResultTransaction {
-			val created = repository.create(userProgram) ?: return@withResultTransaction AppResult.Failure(HttpStatusCode.BadRequest, "Failed to create user program.")
+	override suspend fun create(
+		userProgram: UserProgram
+	): AppResult<UserProgramJoined> {
+		return withUserRecordTransaction(userProgram.userId) {
+
+			if (repository.findByUserId(userProgram.userId) != null) {
+				return@withUserRecordTransaction AppResult.Failure(
+					HttpStatusCode.Conflict,
+					"User program already exists."
+				)
+			}
+
+			val created = repository.create(userProgram)
+				?: return@withUserRecordTransaction AppResult.Failure(
+					HttpStatusCode.Conflict,
+					"Failed to create user program."
+				)
+
 			when (val u = userService.getById(created.userId)) {
-				is AppResult.Success -> AppResult.Success(created.join(u.data))
-				is AppResult.Failure -> AppResult.Failure(u.httpStatusCode, "Failed to retrieve user. ${u.message}")
+				is AppResult.Success ->
+					AppResult.Success(created.join(u.data))
+
+				is AppResult.Failure ->
+					AppResult.Failure(
+						u.httpStatusCode,
+						"Failed to retrieve user. ${u.message}"
+					)
 			}
 		}
 	}
