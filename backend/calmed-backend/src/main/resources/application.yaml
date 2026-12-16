@@ -22,10 +22,9 @@ jwt:
     refresh_secret: ${JWT_REFRESH_SECRET}
     email_verification_secret: ${JWT_EMAIL_VERIFICATION_SECRET}
     password_reset_secret: ${JWT_PASSWORD_RESET_SECRET}
-
 database:
-    username: ${DATABASE_USERNAME:postgres}
-    password: ${DATABASE_PASSWORD:postgres}
+    username: ${DATABASE_USERNAME}
+    password: ${DATABASE_PASSWORD}
     ip: ${DATABASE_IP:127.0.0.1}
     port: ${DATABASE_PORT:5432}
     name: ${DATABASE_NAME:calmed}
