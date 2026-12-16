@@ -33,6 +33,7 @@ database:
     driver: ${DATABASE_DRIVER:org.postgresql.Driver}
     use_flyway: ${DATABASE_USE_FLYWAY:true}
     recreate: ${DATABASE_RECREATE:false}
+    external_migrations: ${DATABASE_EXTERNAL_MIGRATIONS:false}
 
 email:
     host: ${EMAIL_HOST:placeholder}

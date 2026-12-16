@@ -425,28 +425,51 @@ val databaseTables: Array<Table> = arrayOf(
 fun Application.configureDatabase() {
 	val databaseConfig by inject<DatabaseConfig>()
 	val ktorConfig by inject<KtorConfig>()
+
+	check(!databaseConfig.recreate || ktorConfig.development) {
+		"DATABASE_RECREATE is forbidden outside development."
+	}
+
+	if (databaseConfig.externalMigrations) {
+		check(databaseConfig.useFlyway) {
+			"External migrations require Flyway."
+		}
+
+		check(!databaseConfig.recreate) {
+			"Database recreation is forbidden with external migrations."
+		}
+	}
+
 	val dataSource = hikariDataSource(databaseConfig)
 
-	Database.connect(
-		dataSource
-	)
+	Database.connect(dataSource)
+
 	if (databaseConfig.recreate) {
-		check(ktorConfig.development) {
-			"DATABASE_RECREATE is enabled but ktor.development is false. Refusing to drop all tables outside development."
-		}
 		dropAllTables()
 	}
 
-	if (databaseConfig.useFlyway) {
-		val flyway = Flyway.configure()
-			.dataSource(dataSource)
-			.load()
-		flyway.migrate()
-	} else {
-		transaction {
-			SchemaUtils.createMissingTablesAndColumns(*databaseTables)
+	when {
+		databaseConfig.externalMigrations -> {
+			environment.log.info(
+				"Database migrations are managed by the deployment process."
+			)
+		}
+
+		databaseConfig.useFlyway -> {
+			val flyway = Flyway.configure()
+				.dataSource(dataSource)
+				.load()
+
+			flyway.migrate()
+		}
+
+		else -> {
+			transaction {
+				SchemaUtils.createMissingTablesAndColumns(*databaseTables)
+			}
 		}
 	}
+
 	if (databaseConfig.recreate) {
 		seed()
 	}

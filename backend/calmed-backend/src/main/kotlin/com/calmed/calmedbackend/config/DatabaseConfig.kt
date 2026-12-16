@@ -13,6 +13,8 @@ data class DatabaseConfig(
 	val databaseUrl: String,
 	val useFlyway: Boolean,
 	val recreate: Boolean,
+	val externalMigrations: Boolean = false,
+
 ) {
 	companion object {
 		fun from(config: ApplicationConfig): DatabaseConfig {
@@ -33,6 +35,11 @@ data class DatabaseConfig(
 				databaseUrl = "jdbc:$databaseDialect://$databaseIP:$databasePort/$databaseName",
 				useFlyway = config.property("database.use_flyway").getString().toBoolean(),
 				recreate = config.property("database.recreate").getString().toBoolean(),
+				externalMigrations = config
+					.propertyOrNull("database.external_migrations")
+					?.getString()
+					?.toBooleanStrict()
+					?: false,
 			)
 		}
 
