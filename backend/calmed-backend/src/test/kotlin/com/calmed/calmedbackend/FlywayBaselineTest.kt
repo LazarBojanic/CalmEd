@@ -2,19 +2,15 @@ package com.calmed.calmedbackend
 
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import java.sql.DriverManager
 
 class FlywayBaselineTest {
 
     @Test
     fun baselineExistingSchema() {
 
-        val dbUrl =
-            "jdbc:postgresql://127.0.0.1:55432/calmed_flyway_check"
-
-        val dbUser = "nonce_test"
-
+        val dbName = "calmed_flyway_check"
         val baselineVersion = "20261211160000"
 
         val password = requireNotNull(
@@ -23,28 +19,42 @@ class FlywayBaselineTest {
             "Missing test database password"
         }
 
-        DriverManager.getConnection(
-            dbUrl, dbUser, password
-        ).use { connection ->
+        resetIsolatedFlywaySchema(dbName, password)
 
+        val dbUrl = isolatedFlywayTestUrl(dbName)
+
+        val initialFlyway = Flyway.configure()
+            .dataSource(dbUrl, "nonce_test", password)
+            .locations("classpath:db/migration")
+            .defaultSchema("public")
+            .target(baselineVersion)
+            .baselineOnMigrate(false)
+            .cleanDisabled(true)
+            .load()
+
+        initialFlyway.migrate()
+
+        assertEquals(
+            baselineVersion,
+            initialFlyway.info().current()?.version?.toString()
+        )
+
+        // Simulate an existing schema without Flyway history.
+        withIsolatedFlywayConnection(
+            dbName,
+            password
+        ) { connection ->
             connection.createStatement().use { statement ->
-
-                statement.executeQuery(
-                    "SELECT current_database()"
-                ).use { result ->
-                    check(result.next())
-                    check(
-                        result.getString(1) == "calmed_flyway_check"
-                    ) {
-                        "Only the isolated Flyway test database is allowed"
-                    }
-                }
+                statement.executeUpdate(
+                    "DROP TABLE public.flyway_schema_history"
+                )
             }
         }
 
         val flyway = Flyway.configure()
-            .dataSource(dbUrl, dbUser, password)
+            .dataSource(dbUrl, "nonce_test", password)
             .locations("classpath:db/migration")
+            .defaultSchema("public")
             .baselineVersion(baselineVersion)
             .baselineDescription("Verified existing schema")
             .baselineOnMigrate(false)
@@ -53,17 +63,40 @@ class FlywayBaselineTest {
 
         flyway.baseline()
 
-        flyway.validate()
+        val pending = flyway.info().pending()
+
+        assertTrue(
+            pending.any {
+                it.version?.toString() == INDEX_MIGRATION_VERSION
+            }
+        )
+
+        val expectedLatestVersion =
+            pending.mapNotNull { it.version }.maxOrNull()
 
         val result = flyway.migrate()
 
-        assertEquals(0, result.migrationsExecuted)
-
         assertEquals(
-            baselineVersion,
-            flyway.info().current()?.version?.toString()
+            pending.size,
+            result.migrationsExecuted
         )
 
-        println("FLYWAY BASELINE VERIFIED SUCCESSFULLY")
+        flyway.validate()
+
+        assertEquals(
+            expectedLatestVersion,
+            flyway.info().current()?.version
+        )
+
+        assertEquals(0, flyway.info().pending().size)
+
+        verifyUserLookupIndexes(dbName, password)
+
+        assertEquals(
+            0,
+            flyway.migrate().migrationsExecuted
+        )
+
+        println("FLYWAY BASELINE UPGRADE TEST: PASSED")
     }
 }
