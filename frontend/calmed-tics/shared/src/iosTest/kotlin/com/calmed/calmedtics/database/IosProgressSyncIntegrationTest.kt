@@ -3,6 +3,10 @@
 package com.calmed.calmedtics.database
 
 import com.calmed.calmedtics.http.ProgressSyncApi
+import com.calmed.calmedtics.repository.IExerciseCompletionDao
+import com.calmed.calmedtics.model.raw.ExerciseCompletionEntity
+import com.calmed.calmedtics.model.raw.ExerciseSession
+import com.calmed.calmedtics.model.dto.response.UserExerciseProgressCompactDto
 import com.calmed.calmedtics.model.dto.TokenDto
 import com.calmed.calmedtics.repository.ProgressRepository
 import com.calmed.calmedtics.service.implementation.ProgressSyncService
@@ -595,6 +599,281 @@ class IosProgressSyncIntegrationTest {
 
     private fun testKey(): ByteArray =
         ByteArray(32) { (it + 1).toByte() }
+
+
+    @Test
+    fun remoteSnapshotAddsAndRemovesCompletions() = runBlocking {
+
+        withReconciliationTest { repository, dao, _ ->
+
+            val morning = remoteCompletion(8, 2, ExerciseSession.MORNING)
+            val evening = remoteCompletion(3, 4, ExerciseSession.EVENING)
+
+            applyRemote(repository, listOf(morning, evening))
+
+            assertEquals(2, dao.getAllForUser(owner).size)
+
+            applyRemote(
+                repository,
+                listOf(morning.copy(completed = false), evening)
+            )
+
+            val remaining = dao.getAllForUser(owner)
+
+            assertEquals(1, remaining.size)
+            assertEquals(3, remaining.single().week)
+            assertEquals("EVENING", remaining.single().session)
+
+            applyRemote(repository, emptyList())
+
+            assertTrue(dao.getAllForUser(owner).isEmpty())
+            assertEquals(0, dao.getPendingCount(owner))
+        }
+    }
+
+    @Test
+    fun pendingLocalChangesOverrideRemoteSnapshot() = runBlocking {
+
+        withReconciliationTest { repository, dao, _ ->
+
+            repository.setCompleted(
+                8, 1, owner, "MORNING", true
+            )
+
+            repository.setCompleted(
+                8, 2, owner, "EVENING", false
+            )
+
+            val remote = listOf(
+                remoteCompletion(8, 2, ExerciseSession.EVENING),
+                remoteCompletion(7, 3, ExerciseSession.MORNING)
+            )
+
+            applyRemote(repository, remote)
+
+            val keys = dao.getAllForUser(owner).map {
+                Triple(it.week, it.day, it.session)
+            }.toSet()
+
+            assertEquals(
+                setOf(
+                    Triple(8, 1, "MORNING"),
+                    Triple(7, 3, "MORNING")
+                ),
+                keys
+            )
+
+            assertEquals(2, dao.getPendingCount(owner))
+            assertTrue(repository.flushPending(owner))
+            assertEquals(0, dao.getPendingCount(owner))
+
+            // Once acknowledged, a newer server snapshot wins.
+            applyRemote(repository, remote)
+
+            val syncedKeys = dao.getAllForUser(owner).map {
+                Triple(it.week, it.day, it.session)
+            }.toSet()
+
+            assertEquals(
+                setOf(
+                    Triple(8, 2, "EVENING"),
+                    Triple(7, 3, "MORNING")
+                ),
+                syncedKeys
+            )
+        }
+    }
+
+    @Test
+    fun snapshotCapturedBeforeLocalChangeIsIgnored() = runBlocking {
+
+        withReconciliationTest { repository, dao, _ ->
+
+            val stale = checkNotNull(
+                repository.captureHomeSnapshot()
+            )
+
+            repository.setCompleted(
+                8, 1, owner, "MORNING", true
+            )
+
+            repository.syncFromHome(
+                stale,
+                listOf(
+                    remoteCompletion(8, 2, ExerciseSession.EVENING)
+                )
+            )
+
+            val rows = dao.getAllForUser(owner)
+
+            assertEquals(1, rows.size)
+            assertEquals(1, rows.single().day)
+            assertEquals("MORNING", rows.single().session)
+            assertEquals(1, dao.getPendingCount(owner))
+        }
+    }
+
+    @Test
+    fun olderRemoteResponseCannotReplaceNewerSnapshot() = runBlocking {
+
+        withReconciliationTest { repository, dao, _ ->
+
+            val older = checkNotNull(
+                repository.captureHomeSnapshot()
+            )
+
+            val newer = checkNotNull(
+                repository.captureHomeSnapshot()
+            )
+
+            repository.syncFromHome(
+                newer,
+                listOf(
+                    remoteCompletion(8, 2, ExerciseSession.EVENING)
+                )
+            )
+
+            repository.syncFromHome(
+                older,
+                listOf(
+                    remoteCompletion(8, 1, ExerciseSession.MORNING)
+                )
+            )
+
+            val rows = dao.getAllForUser(owner)
+
+            assertEquals(1, rows.size)
+            assertEquals(2, rows.single().day)
+            assertEquals("EVENING", rows.single().session)
+        }
+    }
+
+    @Test
+    fun remoteSnapshotsAreIsolatedBetweenUsers() = runBlocking {
+
+        withReconciliationTest { repository, dao, tokens ->
+
+            tokens.signIn(otherUser)
+
+            applyRemote(
+                repository,
+                listOf(
+                    remoteCompletion(6, 1, ExerciseSession.MORNING)
+                )
+            )
+
+            val oldUserSnapshot = checkNotNull(
+                repository.captureHomeSnapshot()
+            )
+
+            tokens.signIn(owner)
+
+            repository.syncFromHome(
+                oldUserSnapshot,
+                emptyList()
+            )
+
+            assertEquals(1, dao.getAllForUser(otherUser).size)
+            assertTrue(dao.getAllForUser(owner).isEmpty())
+
+            applyRemote(
+                repository,
+                listOf(
+                    remoteCompletion(8, 2, ExerciseSession.EVENING)
+                )
+            )
+
+            applyRemote(repository, emptyList())
+
+            assertTrue(dao.getAllForUser(owner).isEmpty())
+            assertEquals(1, dao.getAllForUser(otherUser).size)
+        }
+    }
+
+    @Test
+    fun remoteSnapshotRemovesDuplicateLocalCompletions() = runBlocking {
+
+        withReconciliationTest { repository, dao, _ ->
+
+            repeat(2) {
+                dao.upsert(
+                    ExerciseCompletionEntity(
+                        userId = owner,
+                        week = 8,
+                        day = 2,
+                        session = "MORNING",
+                        completed = true,
+                        timestamp = 1L
+                    )
+                )
+            }
+
+            assertEquals(2, dao.getAllForUser(owner).size)
+
+            applyRemote(
+                repository,
+                listOf(
+                    remoteCompletion(8, 2, ExerciseSession.MORNING)
+                )
+            )
+
+            assertEquals(1, dao.getAllForUser(owner).size)
+            assertEquals(0, dao.getPendingCount(owner))
+        }
+    }
+
+    private fun remoteCompletion(
+        week: Int,
+        day: Int,
+        session: ExerciseSession
+    ): UserExerciseProgressCompactDto =
+        UserExerciseProgressCompactDto(
+            week = week,
+            day = day,
+            session = session,
+            completed = true
+        )
+
+    private suspend fun applyRemote(
+        repository: ProgressRepository,
+        completions: List<UserExerciseProgressCompactDto>
+    ) {
+        repository.syncFromHome(
+            checkNotNull(repository.captureHomeSnapshot()),
+            completions
+        )
+    }
+
+    private suspend fun withReconciliationTest(
+        action: suspend (
+            ProgressRepository,
+            IExerciseCompletionDao,
+            TestTokenStore
+        ) -> Unit
+    ) {
+        isolatedTest { context ->
+
+            val tokens = TestTokenStore()
+            tokens.signIn(owner)
+
+            val database = openDatabase(context)
+
+            try {
+                val dao = database.getExerciseCompletionDao()
+
+                val repository = ProgressRepository(
+                    ProgressSyncApi { _, _ -> true },
+                    dao,
+                    tokens
+                )
+
+                action(repository, dao, tokens)
+
+            } finally {
+                database.close()
+            }
+        }
+    }
 
     private fun openDatabase(
         context: IosDatabasePaths

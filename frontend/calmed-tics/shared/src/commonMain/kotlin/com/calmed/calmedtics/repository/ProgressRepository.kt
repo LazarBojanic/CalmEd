@@ -18,7 +18,8 @@ import kotlinx.coroutines.sync.withLock
 
 internal data class ProgressHomeSnapshot(
 	val userId: String,
-	val revision: Long
+	val revision: Long,
+	val requestId: Long
 )
 
 class ProgressRepository(
@@ -32,6 +33,8 @@ class ProgressRepository(
 	private val syncMutex = Mutex()
 
 	private var revision = 0L
+	private var nextHomeRequestId = 0L
+	private var lastAppliedHomeRequestId = 0L
 
 	val completions: Flow<List<ExerciseCompletionEntity>> =
 		combine(
@@ -98,9 +101,12 @@ class ProgressRepository(
 		val userId = tokenStore.currentUserId()
 			?: return@withLock null
 
+		nextHomeRequestId++
+
 		ProgressHomeSnapshot(
 			userId = userId,
-			revision = revision
+			revision = revision,
+			requestId = nextHomeRequestId
 		)
 	}
 	internal suspend fun isCurrentHomeUser(
@@ -111,29 +117,43 @@ class ProgressRepository(
 		snapshot: ProgressHomeSnapshot,
 		completions: List<UserExerciseProgressCompactDto>
 	) {
-
 		stateMutex.withLock {
 
 			if (
 				tokenStore.currentUserId() != snapshot.userId ||
-				revision != snapshot.revision
+				revision != snapshot.revision ||
+				snapshot.requestId <= lastAppliedHomeRequestId
 			) {
 				return@withLock
 			}
 
-			completions.forEach { completion ->
+			require(completions.all {
+				it.week in 1..25 && it.day in 1..7
+			}) {
+				"Invalid remote progress snapshot."
+			}
 
-				exerciseCompletionDao.mergeRemoteCompletion(
-					ExerciseCompletionEntity(
-						week = completion.week,
-						day = completion.day,
-						userId = snapshot.userId,
-						session = completion.session.name,
-						completed = true,
-						timestamp = currentTimeMillis()
-					)
+			val timestamp = currentTimeMillis()
+
+			val remoteCompletions = completions
+				.filter { it.completed }
+				.map { completion ->
+				ExerciseCompletionEntity(
+					week = completion.week,
+					day = completion.day,
+					userId = snapshot.userId,
+					session = completion.session.name,
+					completed = true,
+					timestamp = timestamp
 				)
 			}
+
+			exerciseCompletionDao.reconcileRemoteSnapshot(
+				userId = snapshot.userId,
+				remoteCompletions = remoteCompletions
+			)
+
+			lastAppliedHomeRequestId = snapshot.requestId
 		}
 	}
 

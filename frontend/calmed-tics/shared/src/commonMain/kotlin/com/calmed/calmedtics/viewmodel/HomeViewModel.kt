@@ -13,12 +13,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.jetbrains.compose.resources.getString
 
 class HomeViewModel(
 	private val homeRepository: HomeRepository,
 	private val progressRepository: ProgressRepository
 ) : ViewModel() {
+
+	private val loadMutex = Mutex()
 
 	private val _home =
 		MutableStateFlow<HomeDto?>(null)
@@ -46,61 +50,85 @@ class HomeViewModel(
 		year: Int,
 		month: Int
 	) {
+		loadMutex.withLock {
 
-		_error.value = null
+			_error.value = null
+			_loading.value = true
 
-		_loading.value = true
+			try {
+				fetchHome(year, month)
+
+			} catch (e: CancellationException) {
+				throw e
+
+			} catch (_: Exception) {
+				_error.value =
+					getString(Res.string.home_load_failed)
+
+			} finally {
+				_loading.value = false
+			}
+		}
+	}
+
+	suspend fun refreshProgress(
+		year: Int,
+		month: Int
+	) {
+		// Do not start another request while loading.
+		if (!loadMutex.tryLock()) {
+			return
+		}
 
 		try {
-
-			val snapshot =
-				progressRepository.captureHomeSnapshot()
-
-			if (snapshot == null) {
-
-				_home.value = null
-
-				return
-			}
-
-			val result = homeRepository.getHome(
-				year = year,
-				month = month,
-				expectedUserId = snapshot.userId
-			)
-
-			if (
-				!progressRepository.isCurrentHomeUser(
-					snapshot
-				)
-			) {
-				_home.value = null
-
-				return
-			}
-
-			_home.value = result
-
-			if (result != null) {
-
-				progressRepository.syncFromHome(
-					snapshot = snapshot,
-					completions = result.completions
-				)
-			}
+			fetchHome(year, month)
 
 		} catch (e: CancellationException) {
-
 			throw e
 
 		} catch (_: Exception) {
-
-			_error.value =
-				getString(Res.string.home_load_failed)
+			// Keep cached data. The next refresh will retry.
 
 		} finally {
+			loadMutex.unlock()
+		}
+	}
 
-			_loading.value = false
+	private suspend fun fetchHome(
+		year: Int,
+		month: Int
+	) {
+		val snapshot =
+			progressRepository.captureHomeSnapshot()
+
+		if (snapshot == null) {
+			_home.value = null
+			return
+		}
+
+		val result = homeRepository.getHome(
+			year = year,
+			month = month,
+			expectedUserId = snapshot.userId
+		)
+
+		if (!progressRepository.isCurrentHomeUser(snapshot)) {
+			_home.value = null
+			return
+		}
+
+		checkNotNull(result) {
+			"Home data could not be retrieved."
+		}
+
+		progressRepository.syncFromHome(
+			snapshot = snapshot,
+			completions = result.completions
+		)
+
+		if (progressRepository.isCurrentHomeUser(snapshot)) {
+			_home.value = result
+			_error.value = null
 		}
 	}
 
@@ -111,7 +139,6 @@ class HomeViewModel(
 		session: String,
 		completed: Boolean
 	) {
-
 		progressRepository.setCompleted(
 			week = week,
 			day = day,

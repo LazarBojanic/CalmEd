@@ -34,6 +34,11 @@ import com.calmed.calmedtics.viewmodel.HomeViewModel
 import com.calmed.calmedtics.viewmodel.SessionViewModel
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
+import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
 @Composable
 fun HomeScreen(
@@ -53,6 +58,33 @@ fun HomeScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     val userId = user?.id ?: ""
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    LaunchedEffect(
+        lifecycleOwner,
+        homeViewModel,
+        userId
+    ) {
+        if (userId.isBlank()) {
+            return@LaunchedEffect
+        }
+
+        lifecycleOwner.lifecycle.repeatOnLifecycle(
+            Lifecycle.State.RESUMED
+        ) {
+            while (isActive) {
+
+                val currentDate = currentYmd()
+
+                homeViewModel.refreshProgress(
+                    year = currentDate.year,
+                    month = currentDate.month
+                )
+
+                delay(30_000L)
+            }
+        }
+    }
     val todayEpoch = remember(ymd) { dateToEpochDay(ymd.year, ymd.month, ymd.day) }
 
     val startWeekday = remember(home?.programStartDate, user?.createdAt) {

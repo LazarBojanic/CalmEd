@@ -202,7 +202,75 @@ interface IExerciseCompletionDao {
             }
         }
     }
+    @Transaction
+    suspend fun reconcileRemoteSnapshot(
+        userId: String,
+        remoteCompletions: List<ExerciseCompletionEntity>
+    ) {
+        require(remoteCompletions.all {
+            it.userId == userId && it.completed
+        })
 
+        val desired = remoteCompletions.associateBy {
+            Triple(it.week, it.day, it.session)
+        }.toMutableMap()
+
+        // Local unsynchronized changes take priority.
+        getPendingForUser(userId).forEach { change ->
+
+            val key = Triple(
+                change.week,
+                change.day,
+                change.session
+            )
+
+            if (change.completed) {
+                desired[key] = ExerciseCompletionEntity(
+                    week = change.week,
+                    day = change.day,
+                    userId = userId,
+                    session = change.session,
+                    completed = true,
+                    timestamp = change.timestamp
+                )
+            } else {
+                desired.remove(key)
+            }
+        }
+
+        val localByKey = getAllForUser(userId).groupBy {
+            Triple(it.week, it.day, it.session)
+        }
+
+        localByKey.forEach { (key, existing) ->
+
+            val expected = desired.remove(key)
+
+            if (
+                expected != null &&
+                existing.size == 1 &&
+                existing.single().completed
+            ) {
+                return@forEach
+            }
+
+            delete(
+                week = key.first,
+                userId = userId,
+                day = key.second,
+                session = key.third
+            )
+
+            if (expected != null) {
+                upsert(expected)
+            }
+        }
+
+        // Insert completions received from other devices.
+        desired.values.forEach { completion ->
+            upsert(completion)
+        }
+    }
     @Transaction
     suspend fun mergeRemoteCompletion(
         completion: ExerciseCompletionEntity
