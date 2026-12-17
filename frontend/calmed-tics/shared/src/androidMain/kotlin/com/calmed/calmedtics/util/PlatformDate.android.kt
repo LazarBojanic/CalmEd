@@ -1,6 +1,7 @@
 package com.calmed.calmedtics.util
 
 import java.util.Calendar
+import java.util.TimeZone
 
 actual fun currentYmd(): Ymd {
     val cal = Calendar.getInstance()
@@ -12,3 +13,5 @@ actual fun currentYmd(): Ymd {
 }
 
 actual fun currentTimeMillis(): Long = System.currentTimeMillis()
+actual fun currentTimezoneId(): String =
+    TimeZone.getDefault().id

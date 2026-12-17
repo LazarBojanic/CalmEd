@@ -4,6 +4,7 @@ data class Ymd(val year: Int, val month: Int, val day: Int)
 
 expect fun currentYmd(): Ymd
 expect fun currentTimeMillis(): Long
+expect fun currentTimezoneId(): String
 
 // ISO-8601 to epoch day, same as java.time.LocalDate.toEpochDay
 fun dateToEpochDay(year: Int, month: Int, day: Int): Long {

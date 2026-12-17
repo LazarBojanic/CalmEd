@@ -27,7 +27,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import calmedtics.shared.generated.resources.Res
-import calmedtics.shared.generated.resources.error_prefix
 import com.calmed.calmedtics.model.dto.response.ProgramExerciseDto
 import calmedtics.shared.generated.resources.retry
 import calmedtics.shared.generated.resources.session_load_failed
@@ -45,6 +44,10 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
 private enum class MainTab { Home, Exercises, Profile }
 
@@ -116,7 +119,29 @@ fun MainScreen(
 		}
 		return
 	}
+	val lifecycleOwner = LocalLifecycleOwner.current
 
+	LaunchedEffect(
+		lifecycleOwner,
+		homeViewModel,
+		u.id
+	) {
+		lifecycleOwner.lifecycle.repeatOnLifecycle(
+			Lifecycle.State.RESUMED
+		) {
+			while (isActive) {
+
+				val currentDate = currentYmd()
+
+				homeViewModel.refreshProgress(
+					year = currentDate.year,
+					month = currentDate.month
+				)
+
+				delay(30_000L)
+			}
+		}
+	}
 	Scaffold(
 		snackbarHost = { AppToastHost() },
 		bottomBar = {
@@ -161,8 +186,6 @@ fun MainScreen(
 
 						if (index != -1) {
 							onOpenVideoFromList(availableExercises, index)
-						} else {
-							onOpenVideoFromList(listOf(exercise), 0)
 						}
 					}
 				)
@@ -203,8 +226,6 @@ fun MainScreen(
 
 							if (index != -1) {
 								onOpenVideoFromList(availableExercises, index)
-							} else {
-								onOpenVideoFromList(listOf(ex), 0)
 							}
 						}
 					)

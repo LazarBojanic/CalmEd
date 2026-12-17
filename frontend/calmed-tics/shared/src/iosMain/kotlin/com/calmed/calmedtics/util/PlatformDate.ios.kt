@@ -18,3 +18,5 @@ actual fun currentYmd(): Ymd {
 }
 
 actual fun currentTimeMillis(): Long = (NSDate().timeIntervalSince1970 * 1000).toLong()
+actual fun currentTimezoneId(): String =
+	NSTimeZone.localTimeZone.name

@@ -35,10 +35,7 @@ import com.calmed.calmedtics.viewmodel.SessionViewModel
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.runtime.LaunchedEffect
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
+import com.calmed.calmedtics.util.Ymd
 
 @Composable
 fun HomeScreen(
@@ -53,142 +50,96 @@ fun HomeScreen(
     val allExercises by exercisesViewModel.exercises.collectAsStateWithLifecycle(LocalLifecycleOwner.current)
     val allCompletions by homeViewModel.allCompletions.collectAsStateWithLifecycle(LocalLifecycleOwner.current)
 
-    val ymd = currentYmd()
+    val ymd = home?.localDate?.let { date ->
+        runCatching {
+            val parts = date.split("-")
+
+            Ymd(
+                year = parts[0].toInt(),
+                month = parts[1].toInt(),
+                day = parts[2].toInt()
+            )
+        }.getOrNull()
+    } ?: currentYmd()
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
     val userId = user?.id ?: ""
-    val lifecycleOwner = LocalLifecycleOwner.current
 
-    LaunchedEffect(
-        lifecycleOwner,
-        homeViewModel,
-        userId
-    ) {
-        if (userId.isBlank()) {
-            return@LaunchedEffect
-        }
-
-        lifecycleOwner.lifecycle.repeatOnLifecycle(
-            Lifecycle.State.RESUMED
-        ) {
-            while (isActive) {
-
-                val currentDate = currentYmd()
-
-                homeViewModel.refreshProgress(
-                    year = currentDate.year,
-                    month = currentDate.month
-                )
-
-                delay(30_000L)
-            }
-        }
-    }
-    val todayEpoch = remember(ymd) { dateToEpochDay(ymd.year, ymd.month, ymd.day) }
-
-    val startWeekday = remember(home?.programStartDate, user?.createdAt) {
-        val startDate = home?.programStartDate ?: user?.createdAt ?: ""
-        if (startDate.isBlank()) {
-            1
-        } else {
-            try {
-                val parts = startDate.substring(0, 10).split("-")
-                val startYear = parts[0].toInt()
-                val startMonth = parts[1].toInt()
-                val startDay = parts[2].toInt()
-                val startEpoch = dateToEpochDay(startYear, startMonth, startDay)
-                ((startEpoch + 3) % 7).toInt()
-            } catch (e: Exception) {
-                1
-            }
-        }
+    val todayEpoch = remember(ymd) {
+        dateToEpochDay(ymd.year, ymd.month, ymd.day)
     }
 
-    val activeWeek = home?.currentWeek ?: 1
-
-    var trackerStartEpoch by remember(home?.programStartDate, user?.createdAt, startWeekday, activeWeek) {
-        val startDate = home?.programStartDate ?: user?.createdAt ?: ""
-        val epoch = if (startDate.isBlank()) {
-            0L
-        } else {
-            try {
-                val parts = startDate.substring(0, 10).split("-")
-                val startYear = parts[0].toInt()
-                val startMonth = parts[1].toInt()
-                val startDay = parts[2].toInt()
-                val startEpoch = dateToEpochDay(startYear, startMonth, startDay)
-                val startWeekMondayEpoch = startEpoch - ((startEpoch + 3) % 7 - startWeekday + 7) % 7
-                startWeekMondayEpoch + (activeWeek - 1) * 7
-            } catch (e: Exception) {
-                0L
-            }
-        }
-        mutableStateOf(epoch)
-    }
-
-    var selectedTrackerDateEpoch by remember { mutableStateOf(todayEpoch) }
-
-    val displayWeek = remember(
-        trackerStartEpoch,
+    val startWeekMondayEpoch = remember(
         home?.programStartDate,
         user?.createdAt,
-        startWeekday,
-        activeWeek
+        todayEpoch
     ) {
-        val startDate = home?.programStartDate ?: user?.createdAt ?: ""
-        if (startDate.isBlank()) {
-            activeWeek
-        } else {
-            try {
-                val parts = startDate.substring(0, 10).split("-")
-                val startYear = parts[0].toInt()
-                val startMonth = parts[1].toInt()
-                val startDay = parts[2].toInt()
-                val startEpoch = dateToEpochDay(startYear, startMonth, startDay)
-                val startWeekMondayEpoch =
-                    startEpoch - ((startEpoch + 3) % 7 - startWeekday + 7) % 7
-                val diff = trackerStartEpoch - startWeekMondayEpoch
-                (diff / 7).toInt() + 1
-            } catch (e: Exception) {
-                activeWeek
-            }
-        }
+        val startDate = home?.programStartDate ?: user?.createdAt
+
+        runCatching {
+            val parts = checkNotNull(startDate)
+                .substring(0, 10)
+                .split("-")
+
+            dateToEpochDay(
+                parts[0].toInt(),
+                parts[1].toInt(),
+                parts[2].toInt()
+            )
+        }.getOrDefault(todayEpoch)
     }
 
-    val startEpoch = remember(
-        home?.programStartDate,
-        user?.createdAt
+    val startWeekday =
+        (((startWeekMondayEpoch + 3) % 7 + 7) % 7).toInt()
+
+    val activeWeek = (home?.currentWeek ?: 1)
+        .coerceIn(1, 25)
+
+    val lastUnlockedEpoch =
+        startWeekMondayEpoch + activeWeek * 7L - 1L
+
+    val todayInProgram = todayEpoch.coerceIn(
+        startWeekMondayEpoch,
+        lastUnlockedEpoch
+    )
+
+    var manuallySelectedDateEpoch by remember(
+        userId,
+        startWeekMondayEpoch
     ) {
-        val startDate = home?.programStartDate ?: user?.createdAt ?: ""
-        if (startDate.isNotBlank()) {
-            try {
-                val parts = startDate.substring(0, 10).split("-")
-                dateToEpochDay(
-                    parts[0].toInt(),
-                    parts[1].toInt(),
-                    parts[2].toInt()
-                )
-            } catch (e: Exception) {
-                0L
-            }
-        } else {
-            0L
+        mutableStateOf<Long?>(null)
+    }
+
+    LaunchedEffect(
+        userId,
+        startWeekMondayEpoch,
+        lastUnlockedEpoch
+    ) {
+        val selected = manuallySelectedDateEpoch
+
+        if (selected != null &&
+            selected !in startWeekMondayEpoch..lastUnlockedEpoch
+        ) {
+            manuallySelectedDateEpoch = null
         }
     }
 
-    val startWeekMondayEpoch = remember(startEpoch, startWeekday) {
-        if (startEpoch == 0L) {
-            0L
-        } else {
-            startEpoch - ((startEpoch + 3) % 7 - startWeekday + 7) % 7
-        }
-    }
+    val selectedTrackerDateEpoch =
+        manuallySelectedDateEpoch?.takeIf {
+            it in startWeekMondayEpoch..lastUnlockedEpoch
+        } ?: todayInProgram
 
-    val selectedDayInWeek = remember(selectedTrackerDateEpoch, trackerStartEpoch) {
-        ((selectedTrackerDateEpoch - trackerStartEpoch).toInt() + 1).coerceIn(1, 7)
-    }
+    val displayWeek =
+        ((selectedTrackerDateEpoch - startWeekMondayEpoch) / 7L)
+            .toInt() + 1
 
+    val trackerStartEpoch =
+        startWeekMondayEpoch + (displayWeek - 1) * 7L
+
+    val selectedDayInWeek =
+        (selectedTrackerDateEpoch - trackerStartEpoch)
+            .toInt() + 1
     val completions = remember(allCompletions, selectedDayInWeek, userId, displayWeek) {
         allCompletions.filter { it.userId == userId && it.day == selectedDayInWeek && it.week == displayWeek }
     }
@@ -236,26 +187,43 @@ fun HomeScreen(
                     displayWeek = displayWeek,
                     trackerStartEpoch = trackerStartEpoch,
                     startWeekMondayEpoch = startWeekMondayEpoch,
-                    currentProgramWeek = home?.currentWeek ?: 1,
+                    currentProgramWeek = activeWeek,
                     selectedTrackerDateEpoch = selectedTrackerDateEpoch,
                     todayEpoch = todayEpoch,
                     startWeekday = startWeekday,
                     allCompletions = allCompletions,
                     userId = userId,
                     onPreviousWeek = {
-                        trackerStartEpoch -= 7
+                        if (displayWeek > 1) {
+                            manuallySelectedDateEpoch =
+                                selectedTrackerDateEpoch - 7L
+                        }
                     },
                     onNextWeek = {
-                        if (displayWeek < (home?.currentWeek ?: 1)) {
-                            trackerStartEpoch += 7
+                        if (displayWeek < activeWeek) {
+
+                            if (displayWeek + 1 == activeWeek) {
+                                manuallySelectedDateEpoch = null
+                            } else {
+                                manuallySelectedDateEpoch =
+                                    selectedTrackerDateEpoch + 7L
+                            }
+
                         } else {
                             scope.launch {
-                                snackbarHostState.showSnackbar(itsNotYetTimeMessage)
+                                snackbarHostState.showSnackbar(
+                                    itsNotYetTimeMessage
+                                )
                             }
                         }
                     },
                     onSelectDate = { epoch ->
-                        selectedTrackerDateEpoch = epoch
+                        manuallySelectedDateEpoch =
+                            if (epoch == todayInProgram) {
+                                null
+                            } else {
+                                epoch
+                            }
                     }
                 )
             }

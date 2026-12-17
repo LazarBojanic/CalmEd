@@ -37,13 +37,19 @@ import io.ktor.http.ContentType
 import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
 import io.ktor.client.plugins.expectSuccess
+import com.calmed.calmedtics.util.currentTimezoneId
 
 class AppApi(private val appHttpClient: AppHttpClient) : IAppApi {
 	private val client get() = appHttpClient.client
 
 	override suspend fun register(dto: RegisterUserDto): Boolean {
-		val resp: HttpResponse = client.post("/auth/register") { setBody(dto) }
-		return resp.status == HttpStatusCode.Created || resp.status == HttpStatusCode.OK
+		val resp: HttpResponse = client.post("/auth/register") {
+			headers.append("X-User-Timezone", currentTimezoneId())
+			setBody(dto)
+		}
+
+		return resp.status == HttpStatusCode.Created ||
+				resp.status == HttpStatusCode.OK
 	}
 
 	override suspend fun login(dto: LoginUserDto): TokenDto? {
@@ -56,13 +62,16 @@ class AppApi(private val appHttpClient: AppHttpClient) : IAppApi {
 
 	override suspend fun loginWithGoogle(dto: GoogleLoginDto): TokenDto? {
 		try {
-			val resp = client.post("/auth/google") { setBody(dto) }
+			val resp = client.post("/auth/google") {
+				headers.append("X-User-Timezone", currentTimezoneId())
+				setBody(dto)
+			}
+
 			return when (resp.status) {
 				HttpStatusCode.OK, HttpStatusCode.Created -> resp.body<TokenDto>()
 				else -> null
 			}
-		}
-		catch (_: Exception) {
+		} catch (_: Exception) {
 			return null
 		}
 	}
@@ -85,6 +94,7 @@ class AppApi(private val appHttpClient: AppHttpClient) : IAppApi {
 	}
 	override suspend fun loginWithApple(dto: AppleLoginDto): TokenDto? {
 		val resp = client.post("/auth/apple") {
+			headers.append("X-User-Timezone", currentTimezoneId())
 			setBody(dto)
 		}
 
@@ -233,8 +243,9 @@ class AppApi(private val appHttpClient: AppHttpClient) : IAppApi {
 				expectedUserId
 			)
 
-			parameter("year", year)
+			headers.append("X-User-Timezone", currentTimezoneId())
 
+			parameter("year", year)
 			parameter("month", month)
 		}
 
