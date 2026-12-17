@@ -19,7 +19,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -74,6 +73,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import androidx.compose.material3.Surface
 
 @Composable
 fun PaymentScreen(
@@ -88,6 +92,8 @@ fun PaymentScreen(
     val info by viewModel.info.collectAsStateWithLifecycle(LocalLifecycleOwner.current)
     val priceLabel by viewModel.priceLabel.collectAsStateWithLifecycle(LocalLifecycleOwner.current)
     val paid by viewModel.paid.collectAsStateWithLifecycle(LocalLifecycleOwner.current)
+    val purchaseBlocked by viewModel.purchaseBlocked
+        .collectAsStateWithLifecycle(LocalLifecycleOwner.current)
 
     val platformName = remember { getPlatform().name }
     val isAndroid = remember { platformName.startsWith("Android", ignoreCase = true) }
@@ -104,11 +110,48 @@ fun PaymentScreen(
     var accountDeleted by remember { mutableStateOf(false) }
     var deleteError by remember { mutableStateOf<String?>(null) }
     val deleteFailedMessage = stringResource(Res.string.session_delete_account_failed)
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    LaunchedEffect(
+        lifecycleOwner,
+        viewModel,
+        showDeleteDialog,
+        isDeleting,
+        accountDeleted
+    ) {
+        if (showDeleteDialog || isDeleting || accountDeleted) {
+            return@LaunchedEffect
+        }
+
+        lifecycleOwner.lifecycle.repeatOnLifecycle(
+            Lifecycle.State.RESUMED
+        ) {
+            viewModel.refreshPurchases()
+
+            while (isActive) {
+                delay(30_000L)
+                viewModel.retryPendingPurchases()
+            }
+        }
+    }
 
     // An automatic purchase restore must not navigate away from the confirmation
     // dialog or navigate to the paid program after account deletion.
-    LaunchedEffect(paid, showDeleteDialog, isDeleting, accountDeleted) {
-        if (paid && !showDeleteDialog && !isDeleting && !accountDeleted) onPaid()
+    LaunchedEffect(
+        paid,
+        loading,
+        showDeleteDialog,
+        isDeleting,
+        accountDeleted
+    ) {
+        if (paid &&
+            !loading &&
+            !showDeleteDialog &&
+            !isDeleting &&
+            !accountDeleted
+        ) {
+            onPaid()
+        }
     }
 
     Box(
@@ -181,11 +224,19 @@ fun PaymentScreen(
 
             AppButton(
                 text = if (loading) {
-                    stringResource(Res.string.opening_payment)
+                    stringResource(Res.string.processing)
                 } else {
-                    priceLabel?.let { stringResource(Res.string.pay_button, it) } ?: fallbackPay
+                    priceLabel?.let {
+                        stringResource(Res.string.pay_button, it)
+                    } ?: fallbackPay
                 },
-                enabled = !loading && !showDeleteDialog && !isDeleting && !accountDeleted,
+                enabled = !loading &&
+                        !purchaseBlocked &&
+                        !paid &&
+                        !showDeleteDialog &&
+                        !isDeleting &&
+                        !accountDeleted,
+
                 onClick = { viewModel.startNativePayment() }
             )
 
@@ -207,7 +258,7 @@ fun PaymentScreen(
 
             TextButton(
                 modifier = Modifier.fillMaxWidth(),
-                enabled = !isDeleting && !accountDeleted,
+                enabled = !loading && !isDeleting && !accountDeleted,
                 onClick = {
                     deleteConfirmText = ""
                     deleteError = null
@@ -220,21 +271,33 @@ fun PaymentScreen(
                 )
             }
             info?.let { infoText ->
-                Text(
-                    text = infoText,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.onSurface
+                ) {
+                    Text(
+                        text = infoText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
             }
 
             error?.let { errorText ->
-                Text(
-                    text = errorText,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer
+                ) {
+                    Text(
+                        text = errorText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
             }
         }
     }

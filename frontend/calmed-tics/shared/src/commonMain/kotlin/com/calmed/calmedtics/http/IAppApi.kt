@@ -61,7 +61,14 @@ interface IAppApi : ProgressSyncApi {
     suspend fun sendSupportMessage(
         request: SupportMessageRequestDto
     ): SupportMessageResponseDto?
-    suspend fun verifyApplePurchase(dto: VerifyAppleReceiptDto): PaymentStatusDto?
-    suspend fun verifyGooglePurchase(dto: VerifyGoogleReceiptDto): PaymentStatusDto?
+    suspend fun verifyApplePurchase(
+        dto: VerifyAppleReceiptDto,
+        expectedUserId: String
+    ): PaymentStatusDto
+
+    suspend fun verifyGooglePurchase(
+        dto: VerifyGoogleReceiptDto,
+        expectedUserId: String
+    ): PaymentStatusDto
 }
 

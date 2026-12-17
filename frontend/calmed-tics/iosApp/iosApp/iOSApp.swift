@@ -43,23 +43,24 @@ struct iOSApp: App {
 		IosOfflineDownloadRegistry.shared.bridge = MuxOfflineDownloadBridge()
 		UNUserNotificationCenter.current().delegate = NotificationDelegate.shared
         
-        NotificationCenter.default.addObserver(
-            forName: NSNotification.Name("TriggerApplePurchase"),
-            object: nil,
-            queue: .main
-        ) { note in
-            if let productId = note.userInfo?["productId"] as? String {
-                Task {
-                    do {
-                        try await StoreKitManager.shared.purchase(productID: productId)
-                    } catch {
-                        NotificationCenter.default.post(
-                            name: NSNotification.Name("OnApplePurchaseFailure"),
-                            object: nil,
-                            userInfo: ["error": error.localizedDescription]
-                        )
-                    }
-                }
+       NotificationCenter.default.addObserver(
+           forName: NSNotification.Name("TriggerApplePurchase"),
+           object: nil,
+           queue: .main
+       ) { note in
+           guard let productId = note.userInfo?["productId"] as? String,
+                 let requestId = note.userInfo?["requestId"] as? String,
+                 let appAccountId = note.userInfo?["appAccountId"] as? String
+           else { return }
+
+           Task { @MainActor in
+               await StoreKitManager.shared.purchase(
+                   productID: productId,
+                   requestID: requestId,
+                   appAccountID: appAccountId
+               )
+           }
+       }
             }
         }
 	}

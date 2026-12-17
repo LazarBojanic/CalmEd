@@ -282,22 +282,52 @@ class AppApi(private val appHttpClient: AppHttpClient) : IAppApi {
 	}
 
 
-	override suspend fun verifyApplePurchase(dto: VerifyAppleReceiptDto): PaymentStatusDto? {
-		val resp: HttpResponse = client.post("/payment/apple/verify") { setBody(dto) }
-		return if (resp.status == HttpStatusCode.OK) resp.body() else null
-	}
+	override suspend fun verifyApplePurchase(
+		dto: VerifyAppleReceiptDto,
+		expectedUserId: String
+	): PaymentStatusDto {
 
-	override suspend fun verifyGooglePurchase(dto: VerifyGoogleReceiptDto): PaymentStatusDto? {
-		val response = client.post("/payment/google/verify") {
+		val response = client.post("/payment/apple/verify") {
+			attributes.put(
+				ExpectedAuthenticatedUserId,
+				expectedUserId
+			)
+
 			expectSuccess = false
 			setBody(dto)
 		}
 
-		return when (response.status) {
-			HttpStatusCode.OK -> response.body()
-			HttpStatusCode.Conflict -> throw GooglePurchaseAccountConflictException()
-			else -> null
+		if (response.status == HttpStatusCode.OK) {
+			return response.body()
 		}
+
+		throw PaymentVerificationHttpException(
+			response.status.value
+		)
+	}
+
+	override suspend fun verifyGooglePurchase(
+		dto: VerifyGoogleReceiptDto,
+		expectedUserId: String
+	): PaymentStatusDto {
+
+		val response = client.post("/payment/google/verify") {
+			attributes.put(
+				ExpectedAuthenticatedUserId,
+				expectedUserId
+			)
+
+			expectSuccess = false
+			setBody(dto)
+		}
+
+		if (response.status == HttpStatusCode.OK) {
+			return response.body()
+		}
+
+		throw PaymentVerificationHttpException(
+			response.status.value
+		)
 	}
 	override suspend fun sendSupportMessage(
 		request: SupportMessageRequestDto
@@ -311,3 +341,15 @@ class AppApi(private val appHttpClient: AppHttpClient) : IAppApi {
 }
 
 class GooglePurchaseAccountConflictException : Exception()
+class PaymentVerificationHttpException(
+	val statusCode: Int
+) : Exception("Payment verification HTTP $statusCode") {
+
+	val retryable: Boolean
+		get() = statusCode == 408 ||
+				statusCode == 429 ||
+				statusCode in 500..599
+
+	val accountConflict: Boolean
+		get() = statusCode == 409
+}

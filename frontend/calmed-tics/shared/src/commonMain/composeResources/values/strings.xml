@@ -287,4 +287,20 @@
     <string name="previous_exercise">Previous Exercise</string>
     <string name="next_exercise">Next Exercise</string>
     <string name="pending_progress_logout_info">Your unsynced progress is saved on this device and will sync when you sign in to this account again.</string>
+    <string name="billing_purchase_cancelled">The purchase was cancelled. No access has been granted.</string>
+
+    <string name="billing_purchase_pending">Your payment is pending. Access will be unlocked once the payment is confirmed.</string>
+
+    <string name="billing_restore_failed">Unable to check previous purchases. Please check your connection and try again.</string>
+
+    <string name="billing_verification_retry">Your purchase has been received, but verification is temporarily unavailable. We will retry automatically. Please do not purchase again.</string>
+
+    <string name="billing_already_owned">This product is already owned. Checking your previous purchase.</string>
+
+    <string name="billing_operation_busy">Another payment operation is in progress. Please wait.</string>
+
+    <string name="billing_purchase_failed">The purchase could not be completed. Please try again.</string>
+
+    <string name="billing_verification_rejected">Your purchase could not be verified. Please contact support if you have been charged.</string>
+    <string name="billing_purchase_uncertain">The purchase result is not available yet. We will check your purchase again. Please do not pay again.</string>
 </resources>
