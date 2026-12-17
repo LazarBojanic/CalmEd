@@ -286,4 +286,5 @@
     <!-- Video player navigation -->
     <string name="previous_exercise">Previous Exercise</string>
     <string name="next_exercise">Next Exercise</string>
+    <string name="pending_progress_logout_info">Your unsynced progress is saved on this device and will sync when you sign in to this account again.</string>
 </resources>

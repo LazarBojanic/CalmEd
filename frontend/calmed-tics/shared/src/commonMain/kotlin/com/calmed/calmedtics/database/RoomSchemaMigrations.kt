@@ -71,7 +71,10 @@ internal fun schemaUpgradeStatements(
         CREATE_PROGRAM_EXERCISE_TABLE,
         CREATE_EXERCISE_GROUP_TABLE
     )
-
+    4 -> listOf(
+        CREATE_PENDING_EXERCISE_PROGRESS_TABLE,
+        CREATE_PENDING_EXERCISE_PROGRESS_INDEX
+    )
     else -> error(
         "Unsupported Room schema version: $fromVersion"
     )
@@ -79,16 +82,24 @@ internal fun schemaUpgradeStatements(
 
 internal fun roomSchemaMigrations(): Array<Migration> =
     arrayOf(
-        migrationTo4(1),
-        migrationTo4(2),
-        migrationTo4(3)
+        schemaMigration(1, 4),
+        schemaMigration(2, 4),
+        schemaMigration(3, 4),
+        schemaMigration(4, 5)
     )
 
-private fun migrationTo4(
-    fromVersion: Int
-): Migration = object : Migration(fromVersion, 4) {
+private fun schemaMigration(
+    fromVersion: Int,
+    toVersion: Int
+): Migration = object : Migration(
+    fromVersion,
+    toVersion
+) {
 
-    override fun migrate(connection: SQLiteConnection) {
+    override fun migrate(
+        connection: SQLiteConnection
+    ) {
+
         schemaUpgradeStatements(fromVersion)
             .forEach { statement ->
                 connection.execSQL(statement)
@@ -127,5 +138,27 @@ private val CREATE_EXERCISE_GROUP_TABLE = """
         name TEXT NOT NULL,
         description TEXT,
         PRIMARY KEY(id)
+    )
+""".trimIndent()
+private val CREATE_PENDING_EXERCISE_PROGRESS_TABLE = """
+    CREATE TABLE pending_exercise_progress (
+        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+        userId TEXT NOT NULL,
+        week INTEGER NOT NULL,
+        day INTEGER NOT NULL,
+        session TEXT NOT NULL,
+        completed INTEGER NOT NULL,
+        timestamp INTEGER NOT NULL
+    )
+""".trimIndent()
+
+private val CREATE_PENDING_EXERCISE_PROGRESS_INDEX = """
+    CREATE UNIQUE INDEX
+        index_pending_exercise_progress_userId_week_day_session
+    ON pending_exercise_progress (
+        userId,
+        week,
+        day,
+        session
     )
 """.trimIndent()

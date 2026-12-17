@@ -383,7 +383,7 @@ internal object IosDatabaseEncryption {
                 queryLong(
                     connection,
                     "PRAGMA user_version"
-                ) in 1L..4L
+                ) in 1L..5L
             ) {
                 "Invalid encrypted Room schema version."
             }
@@ -426,7 +426,7 @@ internal object IosDatabaseEncryption {
                 queryLong(
                     connection,
                     "PRAGMA user_version"
-                ) == 4L
+                ) == 5L
             ) {
                 "Room schema migration is not complete."
             }

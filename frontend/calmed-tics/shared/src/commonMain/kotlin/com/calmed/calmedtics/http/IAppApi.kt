@@ -23,7 +23,7 @@ import com.calmed.calmedtics.model.dto.response.UserDto
 import com.calmed.calmedtics.model.dto.response.UserInfoTicsDto
 
 
-interface IAppApi {
+interface IAppApi : ProgressSyncApi {
     suspend fun register(dto: RegisterUserDto): Boolean
     suspend fun login(dto: LoginUserDto): TokenDto?
     suspend fun forgotPassword(dto: ForgotPasswordDto): MessageDto?
@@ -39,13 +39,20 @@ interface IAppApi {
     suspend fun setOnboarded(id: String, dto: SetIsOnboardedDto): UserDto?
     suspend fun confirmOverEighteen(id: String, dto: SetConfirmOverEighteenDto): UserDto?
     suspend fun deleteAccount(id: String): Boolean
-    suspend fun syncExerciseProgress(dto: UserExerciseProgressUpdateDto): Boolean
+    override suspend fun syncExerciseProgress(
+        dto: UserExerciseProgressUpdateDto,
+        expectedUserId: String
+    ): Boolean
 
     suspend fun getUserInfoTicsByUserId(userId: String): UserInfoTicsDto?
     suspend fun updateUserInfoTics(id: String, dto: UserInfoTicsUpdateDto): UserInfoTicsDto?
     suspend fun getAppleNonce(): Map<String, String>
     suspend fun loginWithApple(dto: AppleLoginDto): TokenDto?
-    suspend fun getHome(year: Int, month: Int): HomeDto?
+    suspend fun getHome(
+        year: Int,
+        month: Int,
+        expectedUserId: String
+    ): HomeDto?
     suspend fun getAllProgramExercises(): List<ProgramExerciseDto>?
     suspend fun getAllExerciseGroups(): List<ExerciseGroupDto>?
     suspend fun getWelcomeVideo(): ProgramExerciseDto?

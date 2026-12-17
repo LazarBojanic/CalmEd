@@ -39,9 +39,10 @@ fun getDatabaseBuilder(
 	)
 		.openHelperFactory(factory)
 		.addMigrations(
-			androidMigrationTo4(1),
-			androidMigrationTo4(2),
-			androidMigrationTo4(3)
+			androidSchemaMigration(1, 4),
+			androidSchemaMigration(2, 4),
+			androidSchemaMigration(3, 4),
+			androidSchemaMigration(4, 5)
 		)
 		.addCallback(
 			object : RoomDatabase.Callback() {
@@ -68,13 +69,18 @@ fun getDatabaseBuilder(
 		)
 }
 
-private fun androidMigrationTo4(
-	fromVersion: Int
-): Migration = object : Migration(fromVersion, 4) {
+private fun androidSchemaMigration(
+	fromVersion: Int,
+	toVersion: Int
+): Migration = object : Migration(
+	fromVersion,
+	toVersion
+) {
 
 	override fun migrate(
 		db: SupportSQLiteDatabase
 	) {
+
 		schemaUpgradeStatements(fromVersion)
 			.forEach { statement ->
 				db.execSQL(statement)

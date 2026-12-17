@@ -54,6 +54,65 @@ class AndroidRoomMigrationIntegrationTest {
         runBlocking {
             verifyMigration(3)
         }
+    @Test
+    fun migrationFromVersion4PreservesLocalProgress() =
+        runBlocking {
+
+            verifyMigration(4)
+        }
+
+    @Test
+    fun existingEncryptedVersion4MigratesToVersion5() =
+        runBlocking {
+
+            isolatedTest { context ->
+
+                val legacyFile =
+                    AndroidDatabaseEncryption.legacyFile(context)
+
+                val encryptedFile =
+                    AndroidDatabaseEncryption.encryptedFile(context)
+
+                createLegacyDatabase(
+                    legacyFile,
+                    version = 4
+                )
+
+                // Prepare an encrypted version 4 fixture.
+                // Room has not opened or upgraded it yet.
+                getDatabaseBuilder(context)
+
+                assertTrue(encryptedFile.exists())
+
+                // Remove only the isolated test fixture.
+                AndroidDatabaseEncryption.removeLegacyDatabase(
+                    context
+                )
+
+                assertFalse(legacyFile.exists())
+
+                val database = getAppDatabase(
+                    getDatabaseBuilder(context)
+                )
+
+                try {
+
+                    verifyProgress(database)
+
+                    verifyDatabaseSchema(database)
+
+                    assertEquals(
+                        0,
+                        database.getExerciseCompletionDao()
+                            .getPendingCount("migration-test-user")
+                    )
+
+                } finally {
+
+                    database.close()
+                }
+            }
+        }
 
     private suspend fun verifyMigration(version: Int) {
 
@@ -134,7 +193,7 @@ class AndroidRoomMigrationIntegrationTest {
         ).use { cursor ->
 
             assertTrue(cursor.moveToFirst())
-            assertEquals(4, cursor.getInt(0))
+            assertEquals(5, cursor.getInt(0))
         }
 
         sqlite.query(
@@ -165,13 +224,14 @@ class AndroidRoomMigrationIntegrationTest {
                 'user_info_tics',
                 'exercise_completion',
                 'program_exercise',
-                'exercise_group'
+                'exercise_group',
+                'pending_exercise_progress'
               )
             """.trimIndent()
         ).use { cursor ->
 
             assertTrue(cursor.moveToFirst())
-            assertEquals(5, cursor.getInt(0))
+            assertEquals(6, cursor.getInt(0))
         }
     }
 
@@ -179,7 +239,7 @@ class AndroidRoomMigrationIntegrationTest {
         file: File,
         version: Int
     ) {
-        require(version in 1..3)
+        require(version in 1..4)
 
         val ticTypeColumn =
             if (version == 2) "tick_type"
@@ -197,6 +257,7 @@ class AndroidRoomMigrationIntegrationTest {
             1 -> "8a5e05c17665e0ded0c52bc8cca5ec3e"
             2 -> "8ee0a68d7faa690afcb3e0650ca9fff7"
             3 -> "3ca693e8a23c181d64676c328d8e8fd3"
+            4 -> "8a5e05c17665e0ded0c52bc8cca5ec3e"
             else -> error("Unsupported test schema")
         }
 
@@ -343,7 +404,7 @@ class AndroidRoomMigrationIntegrationTest {
                     }
                 }
 
-                if (version == 1) {
+                if (version == 1 || version == 4) {
 
                     connection.execSQL(
                         """

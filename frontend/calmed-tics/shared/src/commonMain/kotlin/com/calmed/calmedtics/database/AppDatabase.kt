@@ -11,6 +11,7 @@ import com.calmed.calmedtics.model.raw.UserInfoTicsEntity
 import com.calmed.calmedtics.model.raw.ExerciseCompletionEntity
 import com.calmed.calmedtics.model.raw.ProgramExerciseEntity
 import com.calmed.calmedtics.model.raw.ExerciseGroupEntity
+import com.calmed.calmedtics.model.raw.PendingExerciseProgressEntity
 import com.calmed.calmedtics.repository.IUserDao
 import com.calmed.calmedtics.repository.IUserInfoTicsDao
 import com.calmed.calmedtics.repository.IExerciseCompletionDao
@@ -20,14 +21,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 
 @Database(
-	version = 4,
+	version = 5,
 	exportSchema = true,
 	entities = [
 		UserEntity::class,
 		UserInfoTicsEntity::class,
 		ExerciseCompletionEntity::class,
 		ProgramExerciseEntity::class,
-		ExerciseGroupEntity::class
+		ExerciseGroupEntity::class,
+		PendingExerciseProgressEntity::class
 	]
 )
 @TypeConverters(RoomConverters::class)

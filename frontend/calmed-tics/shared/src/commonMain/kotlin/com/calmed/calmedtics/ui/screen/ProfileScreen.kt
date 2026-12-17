@@ -108,6 +108,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import calmedtics.shared.generated.resources.notifications_disabled_warning
 import calmedtics.shared.generated.resources.open_notification_settings
+import com.calmed.calmedtics.repository.ProgressRepository
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.flowOf
+import calmedtics.shared.generated.resources.pending_progress_logout_info
 
 @Composable
 fun ProfileScreen(
@@ -126,6 +130,16 @@ fun ProfileScreen(
 ){
 	val scope = rememberCoroutineScope()
 
+	val progressRepository: ProgressRepository = koinInject()
+
+	val pendingProgressCount by remember(
+		user?.id,
+		progressRepository
+	) {
+		user?.id?.let { userId ->
+			progressRepository.observePendingCount(userId)
+		} ?: flowOf(0)
+	}.collectAsStateWithLifecycle(initialValue = 0)
 	var remindersEnabled by remember { mutableStateOf(appSettings.isRemindersEnabled()) }
 	var notificationsEnabled by remember {
 		mutableStateOf(reminderManager.areNotificationsEnabled())
@@ -821,6 +835,18 @@ fun ProfileScreen(
 
 			item {
 				Spacer(modifier = Modifier.height(8.dp))
+
+				if (pendingProgressCount > 0) {
+					Text(
+						text = stringResource(
+							Res.string.pending_progress_logout_info
+						),
+						style = MaterialTheme.typography.bodySmall,
+						color = MaterialTheme.colorScheme.onSurfaceVariant,
+						modifier = Modifier.padding(vertical = 8.dp)
+					)
+				}
+
 				AppButton(
 					text = stringResource(Res.string.logout),
 					onClick = {

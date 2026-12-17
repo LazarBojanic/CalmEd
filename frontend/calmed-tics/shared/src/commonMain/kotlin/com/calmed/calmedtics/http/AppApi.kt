@@ -179,9 +179,26 @@ class AppApi(private val appHttpClient: AppHttpClient) : IAppApi {
 		return resp.status == HttpStatusCode.OK
 	}
 
-	override suspend fun syncExerciseProgress(dto: UserExerciseProgressUpdateDto): Boolean {
-		val resp: HttpResponse = client.post("/user-exercise-progress/sync") { setBody(dto) }
-		return resp.status == HttpStatusCode.OK
+	override suspend fun syncExerciseProgress(
+		dto: UserExerciseProgressUpdateDto,
+		expectedUserId: String
+	): Boolean {
+
+		val response: HttpResponse = client.post(
+			"/user-exercise-progress/sync"
+		) {
+
+			attributes.put(
+				ExpectedAuthenticatedUserId,
+				expectedUserId
+			)
+
+			expectSuccess = false
+
+			setBody(dto)
+		}
+
+		return response.status == HttpStatusCode.OK
 	}
 
 	override suspend fun getUserInfoTicsByUserId(userId: String): UserInfoTicsDto? {
@@ -203,12 +220,29 @@ class AppApi(private val appHttpClient: AppHttpClient) : IAppApi {
 
 
 
-	override suspend fun getHome(year: Int, month: Int): HomeDto? {
-		val resp: HttpResponse = client.get("/home") {
+	override suspend fun getHome(
+		year: Int,
+		month: Int,
+		expectedUserId: String
+	): HomeDto? {
+
+		val response: HttpResponse = client.get("/home") {
+
+			attributes.put(
+				ExpectedAuthenticatedUserId,
+				expectedUserId
+			)
+
 			parameter("year", year)
+
 			parameter("month", month)
 		}
-		return if (resp.status == HttpStatusCode.OK) resp.body() else null
+
+		return if (response.status == HttpStatusCode.OK) {
+			response.body()
+		} else {
+			null
+		}
 	}
 
 	override suspend fun getAllProgramExercises(): List<ProgramExerciseDto>? {

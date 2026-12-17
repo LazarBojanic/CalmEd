@@ -23,6 +23,7 @@ import org.koin.core.context.startKoin
 import org.koin.core.module.Module
 import org.koin.dsl.module
 import org.koin.core.module.dsl.viewModel
+import com.calmed.calmedtics.service.implementation.ProgressSyncService
 
 expect fun platformEngine(): HttpClientEngineFactory<*>
 
@@ -33,7 +34,16 @@ fun commonModule(baseUrl: String, development: Boolean) = module {
     single { HomeRepository(api = get()) }
     single { ExercisesRepository(get(), get(), get()) }
     single { DownloadedVideosRepository(get(), get()) }
-    single { ProgressRepository(get(), get(), get()) }
+    single {
+        ProgressRepository(
+            get<IAppApi>(),
+            get(),
+            get()
+        )
+    }
+    single {
+        ProgressSyncService(get(), get(), get())
+    }
     single { SessionRepository(get(), get(), get(), get(), get(), get()) }
     single<IAuthService> { AuthService(get(), get(), get()) }
     single { ServiceAvailabilityChecker(get(), get()) }

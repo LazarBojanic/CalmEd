@@ -21,7 +21,6 @@ import calmedtics.shared.generated.resources.download_completed_title
 import calmedtics.shared.generated.resources.download_failed_title
 import calmedtics.shared.generated.resources.status_failed
 import coil3.ImageLoader
-import coil3.SingletonImageLoader
 import coil3.annotation.ExperimentalCoilApi
 import coil3.compose.setSingletonImageLoaderFactory
 import coil3.network.ktor3.KtorNetworkFetcherFactory
@@ -50,6 +49,8 @@ import io.ktor.client.HttpClient
 import org.koin.compose.koinInject
 import org.koin.compose.navigation3.koinEntryProvider
 import org.koin.core.annotation.KoinExperimentalAPI
+import com.calmed.calmedtics.service.implementation.ProgressSyncService
+import androidx.compose.runtime.LaunchedEffect
 
 @OptIn(ExperimentalCoilApi::class, KoinExperimentalAPI::class)
 @Composable
@@ -72,6 +73,11 @@ fun App() {
 	val serviceChecker: ServiceAvailabilityChecker = koinInject()
 	val authService: IAuthService = koinInject()
 	val tokenStore: ITokenStore = koinInject()
+	val progressSyncService: ProgressSyncService = koinInject()
+
+	LaunchedEffect(progressSyncService) {
+		progressSyncService.run()
+	}
 	val offlineReturnRoute: OfflineReturnRoute = koinInject()
 
 	val hostViewModelStoreOwner = checkNotNull(LocalViewModelStoreOwner.current) {

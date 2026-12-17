@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 enum class SessionFailure {
 	MissingUserId,
@@ -38,7 +40,7 @@ class SessionRepository(
 	private val authService: IAuthService,
 	private val userDao: IUserDao,
 	private val userInfoDao: IUserInfoTicsDao,
-	private val exerciseCompletionDao: IExerciseCompletionDao,
+	private val progressRepository: ProgressRepository,
 ) {
 	private val log = AppLog(LogTags.AUTH)
 	val user: Flow<UserJoined?> =
@@ -62,6 +64,8 @@ class SessionRepository(
 
 		userDao.deleteAllExcept(userId)
 		userInfoDao.deleteAllExcept(userId)
+
+		progressRepository.restorePendingForUser(userId)
 
 		val remoteUser = api.getUser(userId)
 		if (remoteUser == null) {
@@ -148,35 +152,73 @@ class SessionRepository(
 	}
 
 	suspend fun logout() {
+
 		try {
+
 			authService.logout()
+
 		} finally {
-			clearLocal()
+
+			withContext(NonCancellable) {
+
+				tokenStore.clear()
+
+				clearLocal()
+			}
 		}
 	}
 
 	suspend fun deleteAccount() {
+
 		val userId = tokenStore.currentUserId()
-			?: throw SessionException(SessionFailure.MissingUserId)
+			?: throw SessionException(
+				SessionFailure.MissingUserId
+			)
+
 		val deleted = api.deleteAccount(userId)
-		if (!deleted) throw SessionException(SessionFailure.DeleteAccountFailed)
-		runCatching { clearLocal() }
-			.onFailure { log.error("Failed to clear local data after account deletion", it) }
-		authService.logout()
+
+		if (!deleted) {
+
+			throw SessionException(
+				SessionFailure.DeleteAccountFailed
+			)
+		}
+
+		try {
+
+			authService.logout()
+
+		} finally {
+
+			withContext(NonCancellable) {
+
+				tokenStore.clear()
+
+				progressRepository
+					.clearDeletedAccountProgress(userId)
+
+				clearLocal()
+			}
+		}
 	}
 
 	suspend fun invalidateSession() {
-		try {
-			clearLocal()
-		} finally {
+
+		withContext(NonCancellable) {
+
 			tokenStore.clear()
+
+			clearLocal()
 		}
 	}
 
 	private suspend fun clearLocal() {
+
 		userInfoDao.clearAll()
+
 		userDao.clearAll()
-		exerciseCompletionDao.clearAll()
+
+		progressRepository.clearLocalProgressPreservingPending()
 	}
 
 	private suspend fun cacheUser(u: UserDto) {

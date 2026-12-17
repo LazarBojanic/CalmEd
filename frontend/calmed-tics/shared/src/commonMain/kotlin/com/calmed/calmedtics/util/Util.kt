@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okio.ByteString.Companion.decodeBase64
+import kotlinx.serialization.json.contentOrNull
 
 fun jwtDecode(token: String): JsonObject? {
 	val payload = token.split(".").getOrNull(1) ?: return null
@@ -13,11 +14,27 @@ fun jwtDecode(token: String): JsonObject? {
 	return runCatching { Json.parseToJsonElement(decoded).jsonObject }.getOrNull()
 }
 
-suspend fun ITokenStore.currentUserId(): String? {
-	val access = getToken()?.access ?: return null
-	val payload = jwtDecode(access) ?: return null
-	return payload["sub"]?.jsonPrimitive?.content
+internal fun accessTokenSubject(
+	token: String?
+): String? {
+
+	if (token.isNullOrBlank()) {
+		return null
+	}
+
+	return runCatching {
+
+		jwtDecode(token)
+			?.get("sub")
+			?.jsonPrimitive
+			?.contentOrNull
+
+	}.getOrNull()
+		?.takeIf { it.isNotBlank() }
 }
+
+suspend fun ITokenStore.currentUserId(): String? =
+	accessTokenSubject(getToken()?.access)
 
 fun isValidEmail(email: String): Boolean{
 	val emailRegex = Regex("""^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$""")

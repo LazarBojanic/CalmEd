@@ -13,41 +13,93 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 
 class HomeViewModel(
 	private val homeRepository: HomeRepository,
-	private val progressRepository: ProgressRepository,
+	private val progressRepository: ProgressRepository
 ) : ViewModel() {
 
-	private val _home = MutableStateFlow<HomeDto?>(null)
+	private val _home =
+		MutableStateFlow<HomeDto?>(null)
+
 	val home: StateFlow<HomeDto?> = _home
 
-	private val _loading = MutableStateFlow(false)
+	private val _loading =
+		MutableStateFlow(false)
+
 	val loading: StateFlow<Boolean> = _loading
 
-	private val _error = MutableStateFlow<String?>(null)
+	private val _error =
+		MutableStateFlow<String?>(null)
+
 	val error: StateFlow<String?> = _error
 
 	val allCompletions: StateFlow<List<ExerciseCompletionEntity>> =
-		progressRepository.completions
-			.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+		progressRepository.completions.stateIn(
+			viewModelScope,
+			SharingStarted.WhileSubscribed(5000),
+			emptyList()
+		)
 
-	suspend fun load(year: Int, month: Int) {
+	suspend fun load(
+		year: Int,
+		month: Int
+	) {
+
 		_error.value = null
+
 		_loading.value = true
+
 		try {
-			val result = homeRepository.getHome(year, month)
-			_home.value = result
-			if (result != null) {
-				progressRepository.syncFromHome(result.completions)
+
+			val snapshot =
+				progressRepository.captureHomeSnapshot()
+
+			if (snapshot == null) {
+
+				_home.value = null
+
+				return
 			}
-		} catch (t: CancellationException) {
-			throw t
-		} catch (t: Throwable) {
-			_error.value = getString(Res.string.home_load_failed)
+
+			val result = homeRepository.getHome(
+				year = year,
+				month = month,
+				expectedUserId = snapshot.userId
+			)
+
+			if (
+				!progressRepository.isCurrentHomeUser(
+					snapshot
+				)
+			) {
+				_home.value = null
+
+				return
+			}
+
+			_home.value = result
+
+			if (result != null) {
+
+				progressRepository.syncFromHome(
+					snapshot = snapshot,
+					completions = result.completions
+				)
+			}
+
+		} catch (e: CancellationException) {
+
+			throw e
+
+		} catch (_: Exception) {
+
+			_error.value =
+				getString(Res.string.home_load_failed)
+
 		} finally {
+
 			_loading.value = false
 		}
 	}
@@ -59,15 +111,13 @@ class HomeViewModel(
 		session: String,
 		completed: Boolean
 	) {
-		progressRepository.setCompleted(week, day, userId, session, completed)
-		viewModelScope.launch {
-			try {
-				progressRepository.syncProgress(week, day, session, completed)
-			} catch (e: CancellationException) {
-				throw e
-			} catch (e: Exception) {
-				// Progress sync is best-effort; local state is already persisted.
-			}
-		}
+
+		progressRepository.setCompleted(
+			week = week,
+			day = day,
+			userId = userId,
+			session = session,
+			completed = completed
+		)
 	}
 }

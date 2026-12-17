@@ -23,22 +23,22 @@ class IosRoomEncryptionIntegrationTest {
         ByteArray(32) { (it + 1).toByte() }
 
     @Test
-    fun migrateLegacyVersion1ToEncryptedVersion4() = runBlocking {
+    fun migrateLegacyVersion1ToEncryptedVersion5() = runBlocking {
         verifyMigration(1)
     }
 
     @Test
-    fun migrateLegacyVersion2ToEncryptedVersion4() = runBlocking {
+    fun migrateLegacyVersion2ToEncryptedVersion5() = runBlocking {
         verifyMigration(2)
     }
 
     @Test
-    fun migrateLegacyVersion3ToEncryptedVersion4() = runBlocking {
+    fun migrateLegacyVersion3ToEncryptedVersion5() = runBlocking {
         verifyMigration(3)
     }
 
     @Test
-    fun freshRoomDatabaseUsesEncryptedVersion4() = runBlocking {
+    fun freshRoomDatabaseUsesEncryptedVersion5() = runBlocking {
 
         withIsolatedDatabase { paths ->
 
@@ -76,6 +76,71 @@ class IosRoomEncryptionIntegrationTest {
             }
         }
     }
+    @Test
+    fun migrateLegacyVersion4ToEncryptedVersion5() =
+        runBlocking {
+
+            verifyMigration(4)
+        }
+
+    @Test
+    fun existingEncryptedVersion4MigratesToVersion5() =
+        runBlocking {
+
+            withIsolatedDatabase { paths ->
+
+                createLegacyDatabase(
+                    paths.legacy,
+                    version = 4
+                )
+
+                IosDatabaseEncryption.prepare(
+                    paths,
+                    IosSqlCipherDriver(testKey())
+                )
+
+                assertTrue(
+                    fileManager.fileExistsAtPath(
+                        paths.encrypted
+                    )
+                )
+
+                // Remove only the isolated test fixture.
+                assertTrue(
+                    fileManager.removeItemAtPath(
+                        paths.legacy,
+                        error = null
+                    )
+                )
+
+                val database = getAppDatabase(
+                    encryptedDatabaseBuilder(
+                        paths,
+                        IosSqlCipherDriver(testKey())
+                    )
+                )
+
+                try {
+
+                    database.useWriterConnection { connection ->
+
+                        verifySchema(connection)
+
+                        verifyUserData(connection)
+                    }
+
+                    assertEquals(
+                        0,
+                        database.getExerciseCompletionDao()
+                            .getPendingCount("test-user-id")
+                    )
+
+                } finally {
+
+                    database.close()
+                }
+            }
+        }
 
     private suspend fun verifyMigration(version: Int) {
 
@@ -101,7 +166,7 @@ class IosRoomEncryptionIntegrationTest {
                     verifySchema(connection)
                     verifyUserData(connection)
 
-                    if (version == 1) {
+                    if (version == 1 || version == 4) {
 
                         assertEquals(
                             "Test exercise",
@@ -160,7 +225,7 @@ class IosRoomEncryptionIntegrationTest {
     ) {
 
         assertEquals(
-            4L,
+            5L,
             queryLong(
                 connection,
                 "PRAGMA user_version"
@@ -183,21 +248,22 @@ class IosRoomEncryptionIntegrationTest {
         )
 
         assertEquals(
-            5L,
+            6L,
             queryLong(
                 connection,
                 """
-                SELECT COUNT(*)
-                FROM sqlite_master
-                WHERE type = 'table'
-                  AND name IN (
-                    'user',
-                    'user_info_tics',
-                    'exercise_completion',
-                    'program_exercise',
-                    'exercise_group'
-                  )
-                """.trimIndent()
+            SELECT COUNT(*)
+            FROM sqlite_master
+            WHERE type = 'table'
+              AND name IN (
+                'user',
+                'user_info_tics',
+                'exercise_completion',
+                'program_exercise',
+                'exercise_group',
+                'pending_exercise_progress'
+              )
+            """.trimIndent()
             )
         )
     }
@@ -268,7 +334,7 @@ class IosRoomEncryptionIntegrationTest {
         version: Int
     ) {
 
-        require(version in 1..3)
+        require(version in 1..4)
 
         val ticTypeColumn =
             if (version == 2) "tick_type" else "tic_type"
@@ -283,6 +349,7 @@ class IosRoomEncryptionIntegrationTest {
             1 -> "8a5e05c17665e0ded0c52bc8cca5ec3e"
             2 -> "8ee0a68d7faa690afcb3e0650ca9fff7"
             3 -> "3ca693e8a23c181d64676c328d8e8fd3"
+            4 -> "8a5e05c17665e0ded0c52bc8cca5ec3e"
             else -> error("Unsupported test schema")
         }
 
@@ -421,7 +488,7 @@ class IosRoomEncryptionIntegrationTest {
                 """.trimIndent()
             )
 
-            if (version == 1) {
+            if (version == 1 || version == 4) {
 
                 connection.execSQL(
                     """

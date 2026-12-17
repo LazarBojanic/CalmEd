@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.NonCancellable
 
 class TokenStore(private val storage: RefreshTokenStorage) : ITokenStore {
 
@@ -44,6 +45,60 @@ class TokenStore(private val storage: RefreshTokenStorage) : ITokenStore {
 			withContext(Dispatchers.IO) { storage.clear() }
 			state.value = null
 			loaded = true
+		}
+	}
+	override suspend fun updateIfUnchanged(
+		expected: TokenDto,
+		replacement: TokenDto?
+	): Boolean {
+
+		ensureLoaded()
+
+		return mutex.withLock {
+
+			val current = state.value
+				?: return@withLock false
+
+			if (
+				current.access != expected.access ||
+				current.refresh != expected.refresh
+			) {
+				return@withLock false
+			}
+
+			withContext(NonCancellable) {
+
+				if (replacement == null) {
+
+					withContext(Dispatchers.IO) {
+						storage.clear()
+					}
+
+					state.value = null
+
+				} else {
+
+					val refresh = replacement.refresh
+						?.takeIf { it.isNotBlank() }
+						?: current.refresh
+
+					if (refresh != null) {
+
+						withContext(Dispatchers.IO) {
+							storage.write(refresh)
+						}
+					}
+
+					state.value = TokenDto(
+						access = replacement.access,
+						refresh = refresh
+					)
+				}
+
+				loaded = true
+			}
+
+			true
 		}
 	}
 

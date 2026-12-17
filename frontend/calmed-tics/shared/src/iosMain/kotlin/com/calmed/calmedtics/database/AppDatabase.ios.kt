@@ -4,6 +4,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.SQLiteConnection
 
+
 fun getDatabaseBuilder(): RoomDatabase.Builder<AppDatabase> {
 
 	val paths = IosDatabaseEncryption.paths()
