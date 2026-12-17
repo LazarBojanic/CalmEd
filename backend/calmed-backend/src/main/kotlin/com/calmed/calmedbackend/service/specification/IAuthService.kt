@@ -8,6 +8,7 @@ import com.calmed.calmedbackend.model.dto.request.RegisterDto
 import com.calmed.calmedbackend.model.dto.response.TokenPairDto
 import java.time.Instant
 import java.util.UUID
+import java.time.ZoneId
 
 interface IAuthService {
 	fun accessVerifier(): JWTVerifier
@@ -29,15 +30,22 @@ interface IAuthService {
 	suspend fun sendPasswordResetEmail(email: String): AppResult<Unit>
 	suspend fun resetPassword(token: String, newPassword: String): AppResult<Unit>
 
-	suspend fun register(dto: RegisterDto): AppResult<Unit>
+	suspend fun register(
+		dto: RegisterDto,
+		timezone: ZoneId? = null
+	): AppResult<Unit>
 	suspend fun login(dto: LoginDto): AppResult<TokenPairDto>
 	suspend fun refresh(dto: RefreshDto): AppResult<TokenPairDto>
 	suspend fun logout(userId: UUID): AppResult<Unit>
-	suspend fun loginWithGoogle(idToken: String): AppResult<TokenPairDto>
+	suspend fun loginWithGoogle(
+		idToken: String,
+		timezone: ZoneId? = null
+	): AppResult<TokenPairDto>
 	suspend fun loginWithApple(
 		identityToken: String,
 		nonce: String,
-		attemptId: String
+		attemptId: String,
+		timezone: ZoneId? = null
 	): AppResult<TokenPairDto>
 
 	suspend fun validateEmail(email: String?): AppResult<Unit>

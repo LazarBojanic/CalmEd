@@ -39,6 +39,7 @@ import java.util.UUID
 import com.calmed.calmedbackend.model.dto.request.GoogleLoginDto
 import com.calmed.calmedbackend.service.specification.IAuthService
 import com.calmed.calmedbackend.auth.apple.AppleAuthNonceService
+import com.calmed.calmedbackend.util.ProgramTime
 
 
 
@@ -50,7 +51,12 @@ fun Route.authRoutes() {
 		route("/auth/register") {
 			post {
 				val registerDto = call.receive<RegisterDto>()
-				val result = authService.register(registerDto)
+				val result = authService.register(
+					dto = registerDto,
+					timezone = ProgramTime.parseTimezone(
+						call.request.headers[ProgramTime.TIMEZONE_HEADER]
+					)
+				)
 
 				when (result) {
 					is AppResult.Success -> {
@@ -92,7 +98,12 @@ fun Route.authRoutes() {
 			post {
 				val dto = call.receive<GoogleLoginDto>()
 
-				val result = authService.loginWithGoogle(dto.idToken)
+				val result = authService.loginWithGoogle(
+					idToken = dto.idToken,
+					timezone = ProgramTime.parseTimezone(
+						call.request.headers[ProgramTime.TIMEZONE_HEADER]
+					)
+				)
 
 				when (result) {
 					is AppResult.Success -> call.respond(HttpStatusCode.OK, result.data)
@@ -129,7 +140,10 @@ fun Route.authRoutes() {
 					authService.loginWithApple(
 						identityToken = dto.identityToken,
 						nonce = dto.nonce,
-						attemptId = dto.attemptId
+						attemptId = dto.attemptId,
+						timezone = ProgramTime.parseTimezone(
+							call.request.headers[ProgramTime.TIMEZONE_HEADER]
+						)
 					)
 
 				when (result) {

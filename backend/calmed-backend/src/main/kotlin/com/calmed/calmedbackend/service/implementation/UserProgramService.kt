@@ -12,6 +12,7 @@ import com.calmed.calmedbackend.service.specification.IUserService
 import io.ktor.http.HttpStatusCode
 import java.util.UUID
 import com.calmed.calmedbackend.database.withUserRecordTransaction
+import java.time.ZoneId
 
 class UserProgramService(
 	private val repository: IUserProgramRepository,
@@ -99,6 +100,23 @@ class UserProgramService(
 	override suspend fun delete(id: UUID): AppResult<Unit> {
 		return withResultTransaction {
 			if (repository.delete(id)) AppResult.Success(Unit) else AppResult.Failure(HttpStatusCode.NotFound, "Failed to delete user program.")
+		}
+	}
+	override suspend fun updateTimezone(
+		userId: UUID,
+		timezone: ZoneId
+	): AppResult<Unit> {
+
+		return withResultTransaction {
+
+			if (!repository.updateTimezone(userId, timezone)) {
+				return@withResultTransaction AppResult.Failure(
+					HttpStatusCode.NotFound,
+					"User program not found."
+				)
+			}
+
+			AppResult.Success(Unit)
 		}
 	}
 }

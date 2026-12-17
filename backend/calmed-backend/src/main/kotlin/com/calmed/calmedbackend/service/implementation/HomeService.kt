@@ -7,14 +7,16 @@ import com.calmed.calmedbackend.model.ProgramConstants
 import com.calmed.calmedbackend.model.dto.response.CalendarDayDto
 import com.calmed.calmedbackend.model.dto.response.CalendarMonthDto
 import com.calmed.calmedbackend.model.dto.response.HomeDto
+import com.calmed.calmedbackend.model.dto.response.UserExerciseProgressCompactDto
+import com.calmed.calmedbackend.repository.specification.IUserExerciseProgressRepository
 import com.calmed.calmedbackend.service.specification.IHomeService
 import com.calmed.calmedbackend.service.specification.IUserProgramService
 import com.calmed.calmedbackend.service.specification.IUserService
-import com.calmed.calmedbackend.repository.specification.IUserExerciseProgressRepository
+import com.calmed.calmedbackend.util.ProgramTime
 import io.ktor.http.HttpStatusCode
-import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.YearMonth
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.UUID
@@ -25,86 +27,190 @@ class HomeService(
     private val userExerciseProgressRepository: IUserExerciseProgressRepository
 ) : IHomeService {
 
-    override suspend fun getHome(userId: String, year: Int, month: Int): HomeDto {
+    override suspend fun getHome(
+        userId: String,
+        year: Int?,
+        month: Int?,
+        requestedTimezone: ZoneId?
+    ): HomeDto {
+
         return withTransaction {
-        val uid = try {
-            UUID.fromString(userId)
-        } catch (e: IllegalArgumentException) {
-            throw BusinessException(HttpStatusCode.BadRequest, "Invalid user id.")
-        }
-        val today: LocalDate = LocalDate.now(ZoneOffset.UTC)
-        val totalWeeks = ProgramConstants.TOTAL_WEEKS
 
-        val user = when (val userResult = userService.getById(uid)) {
-            is AppResult.Success -> userResult.data
-            is AppResult.Failure -> throw BusinessException(HttpStatusCode.NotFound, "User not found.")
-        }
+            val uid = try {
+                UUID.fromString(userId)
+            } catch (_: IllegalArgumentException) {
+                throw BusinessException(
+                    HttpStatusCode.BadRequest,
+                    "Invalid user id."
+                )
+            }
 
-        val userProgram = (userProgramService.getByUserId(user.id) as? AppResult.Success)?.data
-        val startDate: LocalDate = userProgram?.startDate ?: user.createdAt
-            .atZone(ZoneOffset.UTC)
-            .toLocalDate()
+            val user = when (
+                val result = userService.getById(uid)
+            ) {
+                is AppResult.Success -> result.data
+                is AppResult.Failure ->
+                    throw BusinessException(
+                        HttpStatusCode.NotFound,
+                        "User not found."
+                    )
+            }
 
-        val progressList = userExerciseProgressRepository.findAllByUserId(uid)
-        val completions = progressList.filter { it.completedAt != null }.map {
-            com.calmed.calmedbackend.model.dto.response.UserExerciseProgressCompactDto(
-                week = it.week,
-                day = it.day,
-                session = it.exerciseSession,
-                completed = true
-            )
-        }
+            val userProgram = when (
+                val result = userProgramService.getByUserId(uid)
+            ) {
+                is AppResult.Success -> result.data
 
-
-        val daysFromStartToday: Long =
-            ChronoUnit.DAYS.between(startDate, today).coerceAtLeast(0)
-
-        var currentWeek: Int = (daysFromStartToday / 7).toInt() + 1
-        if (currentWeek > totalWeeks) currentWeek = totalWeeks
-
-        val ym = YearMonth.of(year, month)
-        val daysInMonth = ym.lengthOfMonth()
-
-        val calendarDays = (1..daysInMonth).map { day ->
-            val date: LocalDate = ym.atDay(day)
-
-            val status = when {
-                date.isBefore(startDate) -> "BEFORE_START"
-                else -> {
-                    val daysFromStart: Long = ChronoUnit.DAYS.between(startDate, date).coerceAtLeast(0)
-                    val weekOfDate: Int = (daysFromStart / 7).toInt() + 1
-
-                    when {
-                        weekOfDate < currentWeek -> "DONE"
-                        weekOfDate == currentWeek -> "AVAILABLE"
-                        else -> "LOCKED"
+                is AppResult.Failure -> {
+                    if (result.httpStatusCode == HttpStatusCode.NotFound) {
+                        null
+                    } else {
+                        throw BusinessException(
+                            result.httpStatusCode,
+                            result.message
+                        )
                     }
                 }
             }
 
-            CalendarDayDto(
-                day = day,
-                status = status
+            val timezone = ProgramTime.resolveTimezone(
+                requestedTimezone = requestedTimezone,
+                storedTimezone = userProgram?.timezone
+            )
+
+            val today = ProgramTime.localDate(timezone)
+
+            val requestedYear = year ?: today.year
+            val requestedMonth = month ?: today.monthValue
+
+            if (
+                requestedYear !in 1..9999 ||
+                requestedMonth !in 1..12
+            ) {
+                throw BusinessException(
+                    HttpStatusCode.BadRequest,
+                    "Invalid calendar year or month."
+                )
+            }
+
+            // Preserve the original program start date.
+            val startDate = userProgram?.startDate
+                ?: user.createdAt
+                    .atZone(ZoneOffset.UTC)
+                    .toLocalDate()
+
+            if (
+                requestedTimezone != null &&
+                userProgram != null &&
+                userProgram.timezone != requestedTimezone
+            ) {
+                when (
+                    val result = userProgramService.updateTimezone(
+                        userId = uid,
+                        timezone = requestedTimezone
+                    )
+                ) {
+                    is AppResult.Success -> Unit
+
+                    is AppResult.Failure ->
+                        throw BusinessException(
+                            result.httpStatusCode,
+                            result.message
+                        )
+                }
+            }
+
+            val currentWeek = ProgramTime.currentWeek(
+                startDate = startDate,
+                today = today
+            )
+
+            val currentProgramDay = ProgramTime.programDay(
+                startDate = startDate,
+                today = today
+            )
+
+            val completions =
+                userExerciseProgressRepository
+                    .findAllByUserId(uid)
+                    .filter { it.completedAt != null }
+                    .map {
+                        UserExerciseProgressCompactDto(
+                            week = it.week,
+                            day = it.day,
+                            session = it.exerciseSession,
+                            completed = true
+                        )
+                    }
+
+            val calendarMonth = YearMonth.of(
+                requestedYear,
+                requestedMonth
+            )
+
+            val calendarDays =
+                (1..calendarMonth.lengthOfMonth()).map { day ->
+
+                    val date = calendarMonth.atDay(day)
+
+                    val status = if (date.isBefore(startDate)) {
+
+                        "BEFORE_START"
+
+                    } else {
+
+                        val daysFromStart =
+                            ChronoUnit.DAYS.between(
+                                startDate,
+                                date
+                            )
+
+                        val weekOfDate =
+                            daysFromStart /
+                                    ProgramConstants.DAYS_PER_WEEK + 1
+
+                        when {
+                            weekOfDate < currentWeek ->
+                                "DONE"
+
+                            weekOfDate == currentWeek.toLong() ->
+                                "AVAILABLE"
+
+                            else ->
+                                "LOCKED"
+                        }
+                    }
+
+                    CalendarDayDto(
+                        day = day,
+                        status = status
+                    )
+                }
+
+            HomeDto(
+                greetingName = null,
+                avatarUrl = null,
+                calendar = CalendarMonthDto(
+                    year = calendarMonth.year,
+                    month = calendarMonth.monthValue,
+                    days = calendarDays
+                ),
+                currentWeek = currentWeek,
+                programStartDate = startDate.toString(),
+                completions = completions,
+                timezone = timezone.id,
+                localDate = today.toString(),
+                currentProgramDay = currentProgramDay
             )
         }
+    }
 
-        HomeDto(
-            greetingName = null,
-            avatarUrl = null,
-            calendar = CalendarMonthDto(
-                year = ym.year,
-                month = ym.monthValue,
-                days = calendarDays
-            ),
-            currentWeek = currentWeek,
-            programStartDate = startDate.toString(),
-            completions = completions
+    fun calculateUnlockedWeeks(
+        programStart: LocalDateTime,
+        now: LocalDateTime
+    ): Int =
+        ProgramTime.currentWeek(
+            startDate = programStart.toLocalDate(),
+            today = now.toLocalDate()
         )
-        }
-    }
-
-    fun calculateUnlockedWeeks(programStart: LocalDateTime, now: LocalDateTime): Int {
-        val daysPassed = ChronoUnit.DAYS.between(programStart, now)
-        return (daysPassed / 7).toInt() + 1
-    }
 }

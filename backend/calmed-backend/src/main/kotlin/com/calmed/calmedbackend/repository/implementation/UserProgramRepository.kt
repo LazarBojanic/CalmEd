@@ -9,6 +9,8 @@ import com.calmed.calmedbackend.model.toRaw
 import com.calmed.calmedbackend.repository.specification.IUserProgramRepository
 import org.jetbrains.exposed.v1.core.eq
 import java.util.UUID
+import java.time.ZoneId
+import java.time.Instant
 
 class UserProgramRepository : IUserProgramRepository {
 	override suspend fun findAll(): List<UserProgram> =
@@ -45,5 +47,21 @@ class UserProgramRepository : IUserProgramRepository {
 			deleted = true
 		}
 		return deleted
+	}
+	override suspend fun updateTimezone(
+		userId: UUID,
+		timezone: ZoneId
+	): Boolean {
+
+		val entity = UserProgramEntity.find {
+			UserProgramTable.userId eq userId
+		}.firstOrNull() ?: return false
+
+		if (entity.timezone != timezone.id) {
+			entity.timezone = timezone.id
+			entity.updatedAt = Instant.now()
+		}
+
+		return true
 	}
 }

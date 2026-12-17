@@ -27,6 +27,13 @@ import java.sql.DriverManager
 import java.sql.SQLException
 import java.time.LocalDate
 import java.util.UUID
+import com.calmed.calmedbackend.service.implementation.HomeService
+import com.calmed.calmedbackend.repository.implementation.UserExerciseProgressRepository
+import com.calmed.calmedbackend.model.raw.userexerciseprogress.UserExerciseProgress
+import com.calmed.calmedbackend.model.raw.userexerciseprogress.ExerciseSession
+import com.calmed.calmedbackend.util.ProgramTime
+import java.time.ZoneId
+import java.time.Instant
 
 class UserRecordConcurrencyTest {
 
@@ -314,6 +321,151 @@ class UserRecordConcurrencyTest {
                 assertEquals(1, programRows().size)
 
                 println("DATABASE UNIQUE CONSTRAINTS: PASSED")
+            }
+        }
+    }
+    @Test
+    fun homeTimezonePersistsWithoutChangingProgramOrProgress() {
+        runBlocking {
+            withFixture {
+
+                val startDate = LocalDate.of(2026, 12, 14)
+
+                success(
+                    programService.create(
+                        newProgram(startDate).copy(
+                            endDate = startDate.plusDays(174)
+                        )
+                    )
+                )
+
+                val original = programRows().single()
+
+                assertNull(original.timezone)
+
+                val progressRepository =
+                    UserExerciseProgressRepository()
+
+                val now = Instant.now()
+
+                val progress = UserExerciseProgress(
+                    id = UUID.randomUUID(),
+                    userId = user.id,
+                    week = 1,
+                    day = 1,
+                    exerciseSession = ExerciseSession.MORNING,
+                    completedAt = now,
+                    createdAt = now,
+                    updatedAt = now
+                )
+
+                try {
+
+                    withTransaction {
+                        checkNotNull(
+                            progressRepository.create(progress)
+                        )
+                    }
+
+                    val homeService = HomeService(
+                        UserService(users),
+                        programService,
+                        progressRepository
+                    )
+
+                    val belgrade = ZoneId.of("Europe/Belgrade")
+                    val newYork = ZoneId.of("America/New_York")
+
+                    val firstHome = homeService.getHome(
+                        user.id.toString(),
+                        null,
+                        null,
+                        belgrade
+                    )
+
+                    val firstStored = programRows().single()
+
+                    assertEquals(belgrade, firstStored.timezone)
+                    assertEquals(belgrade.id, firstHome.timezone)
+                    assertEquals(original.id, firstStored.id)
+                    assertEquals(original.startDate, firstStored.startDate)
+                    assertEquals(original.endDate, firstStored.endDate)
+
+                    val firstLocalDate = LocalDate.parse(
+                        checkNotNull(firstHome.localDate)
+                    )
+
+                    assertEquals(
+                        ProgramTime.currentWeek(
+                            startDate,
+                            firstLocalDate
+                        ),
+                        firstHome.currentWeek
+                    )
+
+                    assertEquals(1, firstHome.completions.size)
+
+                    // Same timezone must not update the record again.
+                    homeService.getHome(
+                        user.id.toString(),
+                        null,
+                        null,
+                        belgrade
+                    )
+
+                    assertEquals(
+                        firstStored.updatedAt,
+                        programRows().single().updatedAt
+                    )
+
+                    // Simulate travel to another timezone.
+                    val secondHome = homeService.getHome(
+                        user.id.toString(),
+                        null,
+                        null,
+                        newYork
+                    )
+
+                    val secondStored = programRows().single()
+
+                    assertEquals(newYork, secondStored.timezone)
+                    assertEquals(newYork.id, secondHome.timezone)
+
+                    assertEquals(original.id, secondStored.id)
+                    assertEquals(original.startDate, secondStored.startDate)
+                    assertEquals(original.endDate, secondStored.endDate)
+                    assertEquals(original.createdAt, secondStored.createdAt)
+
+                    assertEquals(
+                        firstHome.completions,
+                        secondHome.completions
+                    )
+
+                    // Older clients must use the stored timezone.
+                    val legacyHome = homeService.getHome(
+                        user.id.toString(),
+                        null,
+                        null,
+                        null
+                    )
+
+                    assertEquals(newYork.id, legacyHome.timezone)
+                    assertEquals(newYork, programRows().single().timezone)
+
+                    val savedProgress = withTransaction {
+                        progressRepository.findAllByUserId(user.id)
+                    }
+
+                    assertEquals(1, savedProgress.size)
+                    assertEquals(progress.id, savedProgress.single().id)
+                    assertNotNull(savedProgress.single().completedAt)
+
+                } finally {
+
+                    withTransaction {
+                        progressRepository.deleteByUserId(user.id)
+                    }
+                }
             }
         }
     }
