@@ -2,27 +2,54 @@ package com.calmed.calmedtics.database
 
 import androidx.room.Room
 import androidx.room.RoomDatabase
-import kotlinx.cinterop.ExperimentalForeignApi
-import platform.Foundation.NSDocumentDirectory
-import platform.Foundation.NSFileManager
-import platform.Foundation.NSUserDomainMask
-
+import androidx.sqlite.SQLiteConnection
 
 fun getDatabaseBuilder(): RoomDatabase.Builder<AppDatabase> {
-	val dbFilePath = documentDirectory() + "/calmed.db"
-	return Room.databaseBuilder<AppDatabase>(
-		name = dbFilePath,
+
+	val paths = IosDatabaseEncryption.paths()
+
+	val databaseKey = IosDatabaseKeyStore().getOrCreate(
+		allowCreate = IosDatabaseEncryption.canCreateKey(paths)
+	)
+
+	val driver = try {
+		IosSqlCipherDriver(databaseKey)
+	} finally {
+		databaseKey.fill(0)
+	}
+
+	return encryptedDatabaseBuilder(
+		paths = paths,
+		driver = driver
 	)
 }
 
-@OptIn(ExperimentalForeignApi::class)
-private fun documentDirectory(): String {
-	val documentDirectory = NSFileManager.defaultManager.URLForDirectory(
-		directory = NSDocumentDirectory,
-		inDomain = NSUserDomainMask,
-		appropriateForURL = null,
-		create = false,
-		error = null,
+internal fun encryptedDatabaseBuilder(
+	paths: IosDatabasePaths,
+	driver: IosSqlCipherDriver
+): RoomDatabase.Builder<AppDatabase> {
+
+	IosDatabaseEncryption.prepare(
+		paths = paths,
+		driver = driver
 	)
-	return requireNotNull(documentDirectory?.path)
+
+	return Room.databaseBuilder<AppDatabase>(
+		name = paths.encrypted
+	)
+		.setDriver(driver)
+		.addMigrations(*roomSchemaMigrations())
+		.addCallback(
+			object : RoomDatabase.Callback() {
+
+				override fun onOpen(
+					connection: SQLiteConnection
+				) {
+					IosDatabaseEncryption.removeLegacyDatabase(
+						paths = paths,
+						connection = connection
+					)
+				}
+			}
+		)
 }

@@ -5,7 +5,6 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.RoomDatabaseConstructor
 import androidx.room.TypeConverters
-import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import com.calmed.calmedtics.model.RoomConverters
 import com.calmed.calmedtics.model.raw.UserEntity
 import com.calmed.calmedtics.model.raw.UserInfoTicsEntity
@@ -21,7 +20,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 
 @Database(
-	version = 1,
+	version = 4,
+	exportSchema = true,
 	entities = [
 		UserEntity::class,
 		UserInfoTicsEntity::class,
@@ -33,26 +33,30 @@ import kotlinx.coroutines.IO
 @TypeConverters(RoomConverters::class)
 @ConstructedBy(AppDatabaseConstructor::class)
 abstract class AppDatabase : RoomDatabase() {
+
 	abstract fun getUserDao(): IUserDao
+
 	abstract fun getUserInfoTicsDao(): IUserInfoTicsDao
+
 	abstract fun getExerciseCompletionDao(): IExerciseCompletionDao
+
 	abstract fun getProgramExerciseDao(): IProgramExerciseDao
+
 	abstract fun getExerciseGroupDao(): IExerciseGroupDao
 }
 
 @Suppress("KotlinNoActualForExpect")
-expect object AppDatabaseConstructor : RoomDatabaseConstructor<AppDatabase> {
+expect object AppDatabaseConstructor :
+	RoomDatabaseConstructor<AppDatabase> {
+
 	override fun initialize(): AppDatabase
 }
 
 fun getAppDatabase(
 	builder: RoomDatabase.Builder<AppDatabase>
 ): AppDatabase {
+
 	return builder
-		.fallbackToDestructiveMigration(
-			dropAllTables = true
-		)
-		.setDriver(BundledSQLiteDriver())
 		.setQueryCoroutineContext(Dispatchers.IO)
 		.build()
 }

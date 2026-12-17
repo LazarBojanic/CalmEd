@@ -32,6 +32,9 @@ kotlin{
 		withHostTest {
 			isIncludeAndroidResources = true
 		}
+		withDeviceTest {
+			instrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+		}
 	}
 	listOf(
 		iosArm64(),
@@ -41,13 +44,19 @@ kotlin{
 			baseName = "Shared"
 			isStatic = true
 			binaryOption("bundleId", "com.tagware.calmedtics")
-			linkerOpts("-lsqlite3")
 		}
 	}
 	room {
 		schemaDirectory("$projectDir/schemas")
 	}
 	sourceSets {
+		val androidDeviceTest by getting {
+			dependencies {
+				implementation(libs.roomDeviceTestRunner)
+				implementation(libs.roomDeviceTestJunit)
+				implementation(libs.sqliteBundled)
+			}
+		}
 		commonMain.dependencies {
 			implementation(libs.composeRuntime)
 			implementation(libs.composeFoundation)
@@ -73,7 +82,7 @@ kotlin{
 			implementation(libs.koinComposeNavigation3)
 
 			implementation(libs.roomRuntime)
-			implementation(libs.sqliteBundled)
+
 
 			implementation(libs.ktorSerializationKotlinxJson)
 			implementation(libs.ktorClientCore)
@@ -114,12 +123,18 @@ kotlin{
 			implementation(libs.androidxBrowser)
 			implementation(libs.billingClient)
 			implementation(libs.mux)
+			implementation(libs.sqlcipherAndroid)
+			implementation(libs.sqliteCore)
 		}
 		iosMain.dependencies {
 			implementation(libs.roomRuntime)
-			implementation(libs.sqliteBundled)
 			implementation(libs.ktorClientDarwin)
+			implementation(libs.sqliteFramework)
 		}
+		iosTest.dependencies {
+			implementation(kotlin("test"))
+		}
+
 	}
 }
 dependencies {

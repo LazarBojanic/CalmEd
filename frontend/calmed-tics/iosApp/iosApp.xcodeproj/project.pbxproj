@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		78290F802F521A4F002CDD53 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = 78290F7F2F521A4F002CDD53 /* GoogleSignIn */; };
 		78290F822F521A4F002CDD53 /* GoogleSignInSwift in Frameworks */ = {isa = PBXBuildFile; productRef = 78290F812F521A4F002CDD53 /* GoogleSignInSwift */; };
+		AC0000000000000000000003 /* SQLCipher in Frameworks */ = {isa = PBXBuildFile; productRef = AC0000000000000000000002 /* SQLCipher */; };
 		AA0000000000000000000003 /* MuxPlayerSwift in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000002 /* MuxPlayerSwift */; };
 /* End PBXBuildFile section */
 
@@ -47,6 +48,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AC0000000000000000000003 /* SQLCipher in Frameworks */,
 				AA0000000000000000000003 /* MuxPlayerSwift in Frameworks */,
 				78290F822F521A4F002CDD53 /* GoogleSignInSwift in Frameworks */,
 				78290F802F521A4F002CDD53 /* GoogleSignIn in Frameworks */,
@@ -94,6 +96,7 @@
 			);
 			name = iosApp;
 			packageProductDependencies = (
+				AC0000000000000000000002 /* SQLCipher */,
 				AA0000000000000000000002 /* MuxPlayerSwift */,
 			);
 			productName = iosApp;
@@ -126,6 +129,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				78290F7E2F521A4F002CDD53 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */,
+				AC0000000000000000000001 /* XCRemoteSwiftPackageReference "SQLCipher.swift" */,
 				AA0000000000000000000001 /* XCRemoteSwiftPackageReference "mux-player-swift" */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -405,6 +409,14 @@
 				minimumVersion = 9.2.0;
 			};
 		};
+		AC0000000000000000000001 /* XCRemoteSwiftPackageReference "SQLCipher.swift" */ = {
+		    isa = XCRemoteSwiftPackageReference;
+		    repositoryURL = "https://github.com/sqlcipher/SQLCipher.swift";
+		    requirement = {
+		        kind = exactVersion;
+		        version = 4.22.0;
+		    };
+		};
 		AA0000000000000000000001 /* XCRemoteSwiftPackageReference "mux-player-swift" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/muxinc/mux-player-swift";
@@ -425,6 +437,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 78290F7E2F521A4F002CDD53 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */;
 			productName = GoogleSignInSwift;
+		};
+		AC0000000000000000000002 /* SQLCipher */ = {
+		    isa = XCSwiftPackageProductDependency;
+		    package = AC0000000000000000000001 /* XCRemoteSwiftPackageReference "SQLCipher.swift" */;
+		    productName = SQLCipher;
 		};
 		AA0000000000000000000002 /* MuxPlayerSwift */ = {
 			isa = XCSwiftPackageProductDependency;
