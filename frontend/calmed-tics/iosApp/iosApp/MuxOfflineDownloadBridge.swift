@@ -1,4 +1,6 @@
 import Foundation
+import AVFoundation
+
 @preconcurrency import MuxPlayerSwift
 @preconcurrency import Shared
 
@@ -76,6 +78,7 @@ final class MuxOfflineDownloadBridge: NSObject, @preconcurrency IosOfflineDownlo
             let title = asset.downloadOptions.readableTitle
             switch asset.assetStatus {
             case .playable:
+            excludeDownloadedAssetFromBackup(asset)
                 listener?.onDownloadState(
                     playbackId: asset.playbackID,
                     status: "Downloaded",
@@ -134,6 +137,8 @@ final class MuxOfflineDownloadBridge: NSObject, @preconcurrency IosOfflineDownlo
                     case .completed(let asset):
                         let title = asset.downloadOptions.readableTitle
                         if asset.avAssetIfPlayable() != nil {
+
+                            excludeDownloadedAssetFromBackup(asset)
                             listener?.onDownloadState(
                                 playbackId: playbackId,
                                 status: "Downloaded",
@@ -163,7 +168,58 @@ final class MuxOfflineDownloadBridge: NSObject, @preconcurrency IosOfflineDownlo
             tasks[playbackId] = nil
         }
     }
+private func excludeDownloadedAssetFromBackup(
+    _ asset: DownloadedAsset
+) {
+    guard let localURL = asset.avAssetIfPlayable()?.url,
+          localURL.isFileURL else {
+        NSLog("CalmEd: Offline asset location unavailable.")
+        return
+    }
 
+    var protectedURL = localURL
+        .resolvingSymlinksInPath()
+        .standardizedFileURL
+
+    let appDirectory = URL(
+        fileURLWithPath: NSHomeDirectory(),
+        isDirectory: true
+    )
+    .resolvingSymlinksInPath()
+    .standardizedFileURL
+
+    guard protectedURL.path.hasPrefix(
+        appDirectory.path + "/"
+    ) else {
+        NSLog("CalmEd: Offline asset is outside the application container.")
+        return
+    }
+
+    do {
+        var values = URLResourceValues()
+
+        values.isExcludedFromBackup = true
+
+        try protectedURL.setResourceValues(values)
+
+        let verifiedValues = try URL(
+            fileURLWithPath: protectedURL.path
+        ).resourceValues(
+            forKeys: [.isExcludedFromBackupKey]
+        )
+
+        if verifiedValues.isExcludedFromBackup == true {
+            #if DEBUG
+            NSLog("CalmEd: Offline asset backup exclusion verified.")
+            #endif
+        } else {
+            NSLog("CalmEd: Offline asset backup exclusion not verified.")
+        }
+
+    } catch {
+        NSLog("CalmEd: Unable to exclude offline asset from backup.")
+    }
+}
     private func makePlaybackOptions(for maxResolution: String) -> PlaybackOptions {
         switch maxResolution {
         case "480p":

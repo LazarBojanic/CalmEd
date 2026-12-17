@@ -1,9 +1,14 @@
 package com.calmed.calmedtics.di
 
 import com.calmed.calmedtics.settings.AppSettings
-import com.russhwolf.settings.Settings
 import org.koin.dsl.module
+import com.russhwolf.settings.Settings
 
 val appSettingsModule = module {
-    single { AppSettings(get()) }
+    single<AppSettings> {
+        createPlatformAppSettings(get<Settings>())
+    }
 }
+internal expect fun createPlatformAppSettings(
+    settings: Settings
+): AppSettings

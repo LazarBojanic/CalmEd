@@ -25,9 +25,9 @@ internal object IosDatabaseEncryption {
 
     fun paths(): IosDatabasePaths {
 
-        IosSqlCipherDriver.requireSqlCipherAvailable()
+        val documents =
+            directoryPath(NSDocumentDirectory)
 
-        val documents = directoryPath(NSDocumentDirectory)
         val applicationSupport =
             directoryPath(NSApplicationSupportDirectory)
 
@@ -45,14 +45,18 @@ internal object IosDatabaseEncryption {
             "Unable to create encrypted database directory."
         }
 
-        excludeFromBackup(directory)
-
-        return IosDatabasePaths(
+        val paths = IosDatabasePaths(
             directory = directory,
             legacy = "$documents/calmed.db",
             encrypted = "$directory/calmed-encrypted.db",
             temporary = "$directory/calmed-encrypted.db.migrating"
         )
+
+        protectDatabaseFiles(paths)
+
+        IosSqlCipherDriver.requireSqlCipherAvailable()
+
+        return paths
     }
 
     fun canCreateKey(paths: IosDatabasePaths): Boolean {
@@ -88,7 +92,7 @@ internal object IosDatabaseEncryption {
         try {
             IosSqlCipherDriver.requireSqlCipherAvailable()
 
-            excludeFromBackup(paths.directory)
+            protectDatabaseFiles(paths)
 
             if (exists(paths.encrypted)) {
 
@@ -124,7 +128,7 @@ internal object IosDatabaseEncryption {
 
             databaseFiles(paths.legacy)
                 .filter { exists(it) }
-                .forEach { excludeFromBackup(it) }
+                .forEach { protectStoragePath(it) }
 
             deleteDatabaseFiles(paths.temporary)
 
@@ -147,7 +151,7 @@ internal object IosDatabaseEncryption {
                 "Temporary database has uncommitted sidecar files."
             }
 
-            excludeFromBackup(paths.temporary)
+            protectStoragePath(paths.temporary)
 
             syncPath(paths.temporary)
 
@@ -166,7 +170,7 @@ internal object IosDatabaseEncryption {
 
             syncPath(paths.directory)
 
-            excludeFromBackup(paths.encrypted)
+            protectStoragePath(paths.encrypted)
 
             verifyEncryptedDatabase(
                 paths.encrypted,
@@ -402,6 +406,7 @@ internal object IosDatabaseEncryption {
         lock.lock()
 
         try {
+            protectDatabaseFiles(paths)
             if (databaseFiles(paths.legacy).none { exists(it) }) {
                 return
             }
@@ -489,7 +494,20 @@ internal object IosDatabaseEncryption {
         }
     }
 
-    private fun excludeFromBackup(path: String) {
+    private fun protectStoragePath(path: String) {
+
+        check(
+            fileManager.setAttributes(
+                mapOf<Any?, Any?>(
+                    NSFileProtectionKey to
+                            NSFileProtectionCompleteUntilFirstUserAuthentication
+                ),
+                ofItemAtPath = path,
+                error = null
+            )
+        ) {
+            "Unable to apply database file protection."
+        }
 
         val url = NSURL.fileURLWithPath(path)
 
@@ -502,6 +520,22 @@ internal object IosDatabaseEncryption {
         ) {
             "Unable to exclude database from backup."
         }
+    }
+    internal fun protectDatabaseFiles(
+        paths: IosDatabasePaths
+    ) {
+
+        protectStoragePath(paths.directory)
+
+        listOf(
+            paths.legacy,
+            paths.encrypted,
+            paths.temporary
+        )
+            .flatMap { databaseFiles(it) }
+            .distinct()
+            .filter { exists(it) }
+            .forEach { protectStoragePath(it) }
     }
 
     private fun exists(path: String): Boolean =
