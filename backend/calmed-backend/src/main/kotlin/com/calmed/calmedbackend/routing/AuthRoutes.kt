@@ -245,19 +245,15 @@ fun Route.authRoutes() {
 		route("/auth/forgot-password") {
 			post {
 				val dto = call.receive<PasswordResetEmailDto>()
-				val result = authService.sendPasswordResetEmail(dto.email)
 
-				when (result) {
-					is AppResult.Success -> {
-						val messageDto = MessageDto("Password reset email sent.")
-						call.respond(HttpStatusCode.OK, messageDto)
-					}
+				authService.sendPasswordResetEmail(dto.email)
 
-					is AppResult.Failure -> {
-						val messageDto = MessageDto("Password reset email not sent.")
-						call.respond(HttpStatusCode.OK, messageDto)
-					}
-				}
+				call.respond(
+					HttpStatusCode.OK,
+					MessageDto(
+						"If an account exists for this email address, a password reset link will be sent."
+					)
+				)
 			}
 		}
 	}

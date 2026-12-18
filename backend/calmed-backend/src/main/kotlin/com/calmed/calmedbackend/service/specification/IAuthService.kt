@@ -16,7 +16,12 @@ interface IAuthService {
 	fun emailVerificationVerifier(): JWTVerifier
 	fun passwordResetVerifier(): JWTVerifier
 
-	suspend fun sendEmail(from: String, to: String, subject: String, body: String)
+	suspend fun sendEmail(
+		from: String,
+		to: String,
+		subject: String,
+		body: String
+	): AppResult<Unit>
 	suspend fun createTokenPair(userId: UUID, email: String): AppResult<TokenPairDto>
 	suspend fun generateAccessToken(id: UUID, email: String, now: Instant): AppResult<String>
 	suspend fun generateRefreshToken(userId: UUID, email: String, now: Instant): AppResult<String>

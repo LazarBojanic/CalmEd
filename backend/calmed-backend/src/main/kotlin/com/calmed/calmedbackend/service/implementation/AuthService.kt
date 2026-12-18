@@ -1296,10 +1296,15 @@ class AuthService(
         }
     }
 
-    override suspend fun sendVerificationEmail(userId: UUID, email: String): AppResult<Unit> {
+    override suspend fun sendVerificationEmail(
+        userId: UUID,
+        email: String
+    ): AppResult<Unit> {
         return try {
-            val tokenResult = generateEmailVerificationToken(userId, email)
-            when (tokenResult) {
+            when (
+                val tokenResult =
+                    generateEmailVerificationToken(userId, email)
+            ) {
                 is AppResult.Success -> {
                     val token = tokenResult.data
                     val verificationLink = buildVerificationLink(token)
@@ -1310,20 +1315,23 @@ class AuthService(
                         subject = "Verify your email address",
                         body = buildVerificationEmailBody(verificationLink)
                     )
-
-                    AppResult.Success(Unit)
                 }
 
                 is AppResult.Failure -> {
                     AppResult.Failure(
                         tokenResult.httpStatusCode,
-                        "Email verification failed. ${tokenResult.message}"
+                        "Email verification failed."
                     )
-
                 }
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
-            logger.error("Failed to send verification email", e)
+            logger.error(
+                "Failed to send verification email. Exception type: {}",
+                e.javaClass.simpleName
+            )
+
             AppResult.Failure(
                 HttpStatusCode.InternalServerError,
                 "Failed to send verification email."
@@ -1493,66 +1501,99 @@ class AuthService(
         }
     }
 
-    override suspend fun sendEmail(from: String, to: String, subject: String, body: String) {
-        val config = MailtrapConfig.Builder()
-            .token(emailConfig.mailtrapApiToken)
-            .sandbox(true)
-            .inboxId(emailConfig.mailtrapInboxId)
-            .build()
+    override suspend fun sendEmail(
+        from: String,
+        to: String,
+        subject: String,
+        body: String
+    ): AppResult<Unit> {
+        return try {
+            val config = MailtrapConfig.Builder()
+                .token(emailConfig.mailtrapApiToken)
+                .sandbox(true)
+                .inboxId(emailConfig.mailtrapInboxId)
+                .build()
 
-        val client: MailtrapClient = MailtrapClientFactory.createMailtrapClient(config)
+            val client: MailtrapClient =
+                MailtrapClientFactory.createMailtrapClient(config)
 
-        val mail = MailtrapMail.builder()
-            .from(Address(from))
-            .to(listOf(Address(to)))
-            .subject(subject)
-            .text(body)
-            .build()
+            val mail = MailtrapMail.builder()
+                .from(Address(from))
+                .to(listOf(Address(to)))
+                .subject(subject)
+                .text(body)
+                .build()
 
-        try {
-            client.send(mail)
-            logger.debug("Email sent to {}", to)
+            val response = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                client.send(mail)
+            }
+
+            if (response?.isSuccess() == true) {
+                logger.debug("Email accepted by Mailtrap")
+                AppResult.Success(Unit)
+            } else {
+                logger.warn("Mailtrap did not accept the email")
+
+                AppResult.Failure(
+                    HttpStatusCode.BadGateway,
+                    "Failed to send email."
+                )
+            }
+
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
-            logger.error("Failed to send email to {}", to, e)
+            logger.error(
+                "Email sending failed. Exception type: {}",
+                e.javaClass.simpleName
+            )
+
+            AppResult.Failure(
+                HttpStatusCode.BadGateway,
+                "Failed to send email."
+            )
         }
     }
-
-    override suspend fun sendPasswordResetEmail(email: String): AppResult<Unit> {
+    override suspend fun sendPasswordResetEmail(
+        email: String
+    ): AppResult<Unit> {
         val userResult = userService.getByEmail(email)
-        when (userResult) {
+
+        return when (userResult) {
             is AppResult.Success -> {
                 val user = userResult.data
-                val tokenResult = generatePasswordResetToken(user.id, user.email)
 
-                when (tokenResult) {
+                when (
+                    val tokenResult =
+                        generatePasswordResetToken(user.id, user.email)
+                ) {
                     is AppResult.Success -> {
                         val resetLink =
                             "${emailConfig.verificationBaseUrl}/auth/reset-password?token=${tokenResult.data}"
+
                         sendEmail(
                             from = emailConfig.appEmail,
                             to = user.email,
                             subject = "Reset your password",
                             body = "Click here to reset your password: $resetLink"
                         )
-                        return AppResult.Success(Unit)
                     }
 
                     is AppResult.Failure -> {
-                        return AppResult.Failure(
-                            tokenResult.httpStatusCode,
-                            "Failed to send reset email. ${tokenResult.message}"
-                        )
+                        logger.warn("Password reset token generation failed")
 
+                        AppResult.Failure(
+                            tokenResult.httpStatusCode,
+                            "Failed to prepare password reset email."
+                        )
                     }
                 }
-
             }
 
             is AppResult.Failure -> {
-                return AppResult.Success(Unit)
+                AppResult.Success(Unit)
             }
         }
-
     }
 
     override suspend fun resetPassword(

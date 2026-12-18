@@ -40,17 +40,34 @@ fun Route.supportRoutes() {
                         is AppResult.Failure -> throw BusinessException(userResult.httpStatusCode, "User not found.")
                     }
 
-                    authService.sendEmail(
+                    val emailResult = authService.sendEmail(
                         from = user.email,
                         to = emailConfig.supportEmail,
                         subject = subject,
                         body = message
                     )
 
-                    call.respond(
-                        HttpStatusCode.OK,
-                        SupportMessageResponse(success = true, message = "Email sent successfully.")
-                    )
+                    when (emailResult) {
+                        is AppResult.Success -> {
+                            call.respond(
+                                HttpStatusCode.OK,
+                                SupportMessageResponse(
+                                    success = true,
+                                    message = "Email sent successfully."
+                                )
+                            )
+                        }
+
+                        is AppResult.Failure -> {
+                            call.respond(
+                                emailResult.httpStatusCode,
+                                SupportMessageResponse(
+                                    success = false,
+                                    message = "Unable to send your message. Please try again later."
+                                )
+                            )
+                        }
+                    }
                 }
             }
         }
