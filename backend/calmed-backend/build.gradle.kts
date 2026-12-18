@@ -7,6 +7,7 @@ plugins {
 	alias(libs.plugins.ktor)
 	alias(libs.plugins.kotlin.serialization)
 	alias(libs.plugins.exposed)
+	alias(libs.plugins.cyclonedxBom)
 }
 
 group = "com.calmed"
@@ -22,6 +23,21 @@ java {
 }
 
 dependencies {
+	// Security fixes for transitive dependencies
+	constraints {
+		implementation("com.google.guava:guava:${libs.versions.guava.get()}") {
+			because("Fix CVE-2026-102554")
+		}
+
+		implementation("com.sun.mail:jakarta.mail:${libs.versions.jakarta.mail.get()}") {
+			because("Fix CVE-2025-7962")
+		}
+
+		implementation("org.hibernate.validator:hibernate-validator:${libs.versions.hibernate.validator.get()}") {
+			because("Fix CVE-2026-93879")
+		}
+	}
+
 	// Ktor Server & Client Bundles
 	implementation(libs.bundles.ktor.server)
 	implementation(libs.bundles.ktor.client)
@@ -93,4 +109,7 @@ tasks.named<GenerateMigrationsTask>("generateMigrations") {
 tasks.test {
 	useJUnitPlatform()
 	failOnNoDiscoveredTests = false
+}
+tasks.named<org.cyclonedx.gradle.CyclonedxDirectTask>("cyclonedxDirectBom") {
+	failOnUnresolvedDependencies = true
 }
