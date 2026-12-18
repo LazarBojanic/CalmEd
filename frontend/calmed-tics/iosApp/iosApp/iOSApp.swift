@@ -37,40 +37,42 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate, @u
 @main
 struct iOSApp: App {
     @StateObject private var storeKitManager = StoreKitManager.shared
-	init(){
-		Frameworks_iosKt.doInitKoinIos()
-		IosVideoPlayerRegistry.shared.bridge = MuxPlayerBridge()
-		IosOfflineDownloadRegistry.shared.bridge = MuxOfflineDownloadBridge()
-		UNUserNotificationCenter.current().delegate = NotificationDelegate.shared
-        
-       NotificationCenter.default.addObserver(
-           forName: NSNotification.Name("TriggerApplePurchase"),
-           object: nil,
-           queue: .main
-       ) { note in
-           guard let productId = note.userInfo?["productId"] as? String,
-                 let requestId = note.userInfo?["requestId"] as? String,
-                 let appAccountId = note.userInfo?["appAccountId"] as? String
-           else { return }
 
-           Task { @MainActor in
-               await StoreKitManager.shared.purchase(
-                   productID: productId,
-                   requestID: requestId,
-                   appAccountID: appAccountId
-               )
-           }
-       }
+    init() {
+        Frameworks_iosKt.doInitKoinIos()
+        IosVideoPlayerRegistry.shared.bridge = MuxPlayerBridge()
+        IosOfflineDownloadRegistry.shared.bridge = MuxOfflineDownloadBridge()
+        UNUserNotificationCenter.current().delegate = NotificationDelegate.shared
+
+        NotificationCenter.default.addObserver(
+            forName: NSNotification.Name("TriggerApplePurchase"),
+            object: nil,
+            queue: .main
+        ) { note in
+            guard let productId = note.userInfo?["productId"] as? String,
+                  let requestId = note.userInfo?["requestId"] as? String,
+                  let appAccountId = note.userInfo?["appAccountId"] as? String
+            else { return }
+
+            Task { @MainActor in
+                await StoreKitManager.shared.purchase(
+                    productID: productId,
+                    requestID: requestId,
+                    appAccountID: appAccountId
+                )
             }
         }
-	}
+    }
+
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .onOpenURL { url in
                     GIDSignIn.sharedInstance.handle(url)
                 }
-                .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("TriggerGoogleSignIn"))) { _ in
+                .onReceive(NotificationCenter.default.publisher(
+                    for: NSNotification.Name("TriggerGoogleSignIn")
+                )) { _ in
                     GoogleSignInHelper.signIn()
                 }
         }
