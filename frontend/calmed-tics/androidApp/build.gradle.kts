@@ -6,6 +6,7 @@ plugins {
 	alias(libs.plugins.androidApplication)
 	alias(libs.plugins.composeMultiplatform)
 	alias(libs.plugins.composeCompiler)
+	alias(libs.plugins.cyclonedxBom)
 }
 
 kotlin{
@@ -22,6 +23,25 @@ kotlin{
 		implementation(libs.androidxAppcompat)
 		implementation(libs.kotlinxCoroutinesAndroid)
 		implementation(libs.koinAndroid)
+	}
+}
+dependencies {
+	constraints {
+		add("implementation", "com.google.guava:guava:33.7.2-android") {
+			because("Fix CVE-2026-102554")
+		}
+
+		add("implementation", "org.json:json:20260719") {
+			because("Fix CVE-2026-59171")
+		}
+
+		add("implementation", "com.fasterxml.jackson.core:jackson-core:2.22.4") {
+			because("Fix CVE-2026-89425 and CVE-2026-89407")
+		}
+
+		add("implementation", "com.fasterxml.jackson.core:jackson-databind:2.22.4") {
+			because("Fix CVE-2026-91777 and CVE-2026-91776")
+		}
 	}
 }
 
@@ -76,4 +96,8 @@ android {
 		sourceCompatibility = JavaVersion.VERSION_21
 		targetCompatibility = JavaVersion.VERSION_21
 	}
+}
+tasks.named<org.cyclonedx.gradle.CyclonedxDirectTask>("cyclonedxDirectBom") {
+	includeConfigs = listOf("releaseRuntimeClasspath")
+	failOnUnresolvedDependencies = true
 }

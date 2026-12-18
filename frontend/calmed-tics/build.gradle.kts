@@ -12,4 +12,5 @@ plugins {
 	alias(libs.plugins.koinCompiler) apply false
 	alias(libs.plugins.room) apply false
 	alias(libs.plugins.buildConfig) apply false
+	alias(libs.plugins.cyclonedxBom) apply false
 }
