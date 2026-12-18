@@ -23,6 +23,11 @@ java {
 }
 
 dependencies {
+	// Align Jackson dependencies across all application classpaths
+	implementation(
+		platform("com.fasterxml.jackson:jackson-bom:${libs.versions.jacksonBom.get()}")
+	)
+
 	// Security fixes for transitive dependencies
 	constraints {
 		implementation("com.google.guava:guava:${libs.versions.guava.get()}") {
@@ -35,6 +40,10 @@ dependencies {
 
 		implementation("org.hibernate.validator:hibernate-validator:${libs.versions.hibernate.validator.get()}") {
 			because("Fix CVE-2026-93879")
+		}
+
+		implementation("org.bouncycastle:bcprov-jdk18on:${libs.versions.bouncycastle.get()}") {
+			because("Fix GHSA-9pwp-9qqc-pr26 and GHSA-qp49-qgx5-5m26")
 		}
 	}
 

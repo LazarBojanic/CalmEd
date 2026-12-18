@@ -23,6 +23,8 @@ guava = "33.7.2-jre"
 jakarta-mail = "1.6.8"
 hibernate-validator = "8.0.6.Final"
 cyclonedx = "3.6.1"
+jacksonBom = "2.22.4"
+bouncycastle = "1.85"
 [libraries]
 # Ktor Server
 ktor-server-compression = { group = "io.ktor", name = "ktor-server-compression", version.ref = "ktor" }
