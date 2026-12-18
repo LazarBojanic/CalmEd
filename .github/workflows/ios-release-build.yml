@@ -1,0 +1,112 @@
+name: iOS Release Build
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'frontend/calmed-tics/iosApp/**'
+      - 'frontend/calmed-tics/shared/**'
+      - 'frontend/calmed-tics/gradle/**'
+      - 'frontend/calmed-tics/*.gradle.kts'
+      - 'frontend/calmed-tics/gradle.properties'
+      - '.github/workflows/ios-release-build.yml'
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios-release-build:
+    name: Build unsigned iOS Release
+    runs-on: xcode-27
+    timeout-minutes: 60
+
+    defaults:
+      run:
+        shell: bash
+        working-directory: frontend/calmed-tics
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Java 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Verify build environment
+        run: |
+          xcodebuild -version
+          swift --version
+          java -version
+          chmod +x ./gradlew
+          mkdir -p build/reports/ios-release-build
+
+      - name: Resolve workspace Swift packages
+        run: |
+          set -o pipefail
+
+          xcodebuild -resolvePackageDependencies \
+            -workspace iosApp/iosApp.xcworkspace \
+            -scheme iosApp \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/CalmEdPackages" \
+            2>&1 | tee build/reports/ios-release-build/workspace-resolution.log
+
+          cp iosApp/iosApp.xcworkspace/xcshareddata/swiftpm/Package.resolved \
+            build/reports/ios-release-build/workspace.Package.resolved
+
+      - name: Resolve project Swift packages
+        run: |
+          set -o pipefail
+
+          xcodebuild -resolvePackageDependencies \
+            -project iosApp/iosApp.xcodeproj \
+            -scheme iosApp \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/CalmEdPackages" \
+            2>&1 | tee build/reports/ios-release-build/project-resolution.log
+
+          cp iosApp/iosApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved \
+            build/reports/ios-release-build/project.Package.resolved
+
+      - name: Verify dependency lockfiles
+        run: |
+          if ! git diff --exit-code -- \
+            iosApp/iosApp.xcworkspace/xcshareddata/swiftpm/Package.resolved \
+            iosApp/iosApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved; then
+
+            echo "::error::Swift dependency lockfiles changed. Download and review the resolved lockfiles before building."
+            exit 1
+          fi
+
+      - name: Build unsigned iOS Release
+        run: |
+          set -o pipefail
+
+          xcodebuild \
+            -workspace iosApp/iosApp.xcworkspace \
+            -scheme iosApp \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/CalmEdDerivedData" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/CalmEdPackages" \
+            -onlyUsePackageVersionsFromResolvedFile \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build \
+            2>&1 | tee build/reports/ios-release-build/xcodebuild.log
+
+      - name: Upload build reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-release-build-reports
+          path: frontend/calmed-tics/build/reports/ios-release-build/
+          retention-days: 14
+          if-no-files-found: warn
