@@ -274,7 +274,8 @@
     <string name="session_delete_account_failed">Failed to delete the account. Please try again.</string>
     <string name="exercises_load_failed">Failed to load exercises.</string>
     <string name="home_load_failed">Failed to load home.</string>
-    <string name="notifications_disabled_warning">Notifications are disabled. You will not receive exercise reminders until notifications are enabled.</string>
+    <string name="notifications_disabled_warning">Notifications are off. You will not receive exercise reminders. Allow notifications in Settings to resume reminders at your saved times.</string>
+    <string name="keep_reminders_off">Keep reminders off</string>
     <string name="open_notification_settings">Open Settings</string>
     <string name="purchase_linked_to_other_account">This purchase is already linked to another CalmEd account.</string>
 

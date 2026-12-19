@@ -47,6 +47,10 @@ internal fun BroadcastReceiver.withReminderOwner(
                 return@launch
             }
             val manager = koin?.getOrNull<ReminderManager>() ?: AndroidReminderManager(app, settings)
+            if (!manager.areNotificationsEnabled()) {
+                manager.disableMorningAndEvening()
+                return@launch
+            }
             onReady(before, manager)
         } catch (error: Exception) {
             AppLog(LogTags.REMINDERS).warn("Unable to verify reminder session", error)

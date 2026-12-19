@@ -6,5 +6,7 @@ interface ReminderManager {
 
     fun areNotificationsEnabled(): Boolean = true
 
+    suspend fun readNotificationAccess(): Boolean = areNotificationsEnabled()
+
     fun openNotificationSettings() {}
 }

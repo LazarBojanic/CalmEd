@@ -10,6 +10,13 @@ import kotlinx.coroutines.launch
 import platform.Foundation.NSBundle
 import platform.Foundation.NSDateComponents
 import platform.UserNotifications.*
+import platform.UIKit.UIApplication
+import platform.UIKit.UIApplicationOpenSettingsURLString
+import platform.Foundation.NSURL
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 class IosReminderManager(
     private val appSettings: AppSettings,
@@ -28,20 +35,28 @@ class IosReminderManager(
         if (!prefs.enabled(owner)) return disableMorningAndEvening()
         disableMorningAndEvening()
         val requestGeneration = generation.current()
-        center.requestAuthorizationWithOptions(
-            options = UNAuthorizationOptionAlert or UNAuthorizationOptionSound or UNAuthorizationOptionBadge
-        ) { granted, error ->
-            if (granted && error == null) {
-                CoroutineScope(Dispatchers.Main).launch {
-                    if (!generation.accepts(requestGeneration, owner, prefs)) {
-                        return@launch
-                    }
-                    scheduleAuthorized(owner)
-                }
-            } else {
-                log.warn("Reminder notification permission unavailable")
+        CoroutineScope(Dispatchers.Main).launch {
+            if (readNotificationAccess() && generation.accepts(requestGeneration, owner, prefs)) {
+                scheduleAuthorized(owner)
             }
         }
+    }
+
+    override suspend fun readNotificationAccess(): Boolean =
+        suspendCancellableCoroutine { continuation ->
+            center.getNotificationSettingsWithCompletionHandler { settings ->
+                val status = settings?.authorizationStatus
+                continuation.resume(
+                    status == UNAuthorizationStatusAuthorized ||
+                        status == UNAuthorizationStatusProvisional ||
+                        status == UNAuthorizationStatusEphemeral
+                )
+            }
+        }
+
+    override fun openNotificationSettings() {
+        val url = NSURL.URLWithString(UIApplicationOpenSettingsURLString) ?: return
+        UIApplication.sharedApplication.openURL(url, options = emptyMap(), completionHandler = null)
     }
 
     private fun scheduleAuthorized(owner: String) {
@@ -160,5 +175,17 @@ class IosReminderManager(
             if (error != null) log.warn("Could not schedule reminder")
         }
         log.debug("scheduled test id=$id in ${seconds}s")
+    }
+}
+
+@Composable
+internal actual fun rememberReminderPermissionRequest(onResult: () -> Unit): () -> Unit {
+    val scope = rememberCoroutineScope()
+    return {
+        UNUserNotificationCenter.currentNotificationCenter().requestAuthorizationWithOptions(
+            options = UNAuthorizationOptionAlert or UNAuthorizationOptionSound or UNAuthorizationOptionBadge
+        ) { _, _ ->
+            scope.launch { onResult() }
+        }
     }
 }

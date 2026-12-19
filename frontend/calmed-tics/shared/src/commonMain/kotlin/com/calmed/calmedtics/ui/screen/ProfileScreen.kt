@@ -106,6 +106,10 @@ import com.calmed.calmedtics.ui.component.profile.SettingsRow
 import com.calmed.calmedtics.video.VideoQuality
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.calmed.calmedtics.reminders.ReminderAccess
+import com.calmed.calmedtics.reminders.ReminderAccessController
+import com.calmed.calmedtics.reminders.rememberReminderPermissionRequest
+import calmedtics.shared.generated.resources.keep_reminders_off
 import calmedtics.shared.generated.resources.notifications_disabled_warning
 import calmedtics.shared.generated.resources.open_notification_settings
 import com.calmed.calmedtics.repository.ProgressRepository
@@ -142,26 +146,27 @@ fun ProfileScreen(
 	}.collectAsStateWithLifecycle(initialValue = 0)
 	val reminderUser = user?.id?.takeIf { it.isNotBlank() }
 	val prefs = appSettings.reminders
-	var remindersEnabled by remember(reminderUser) { mutableStateOf(prefs.enabled(reminderUser)) }
-	var notificationsEnabled by remember {
-		mutableStateOf(reminderManager.areNotificationsEnabled())
+	val access = remember(reminderUser, prefs, reminderManager) {
+		ReminderAccessController(reminderUser, prefs, reminderManager)
 	}
-
+	var reminderState by remember(access) { mutableStateOf<ReminderAccess?>(null) }
+	var notificationsEnabled by remember(access) { mutableStateOf(false) }
+	var permissionRevision by remember(access) { mutableStateOf(0) }
+	val requestNotifications = rememberReminderPermissionRequest { permissionRevision++ }
 	val lifecycleOwner = LocalLifecycleOwner.current
-
-	DisposableEffect(lifecycleOwner, reminderManager) {
+	DisposableEffect(lifecycleOwner, access) {
 		val observer = LifecycleEventObserver { _, event ->
-			if (event == Lifecycle.Event.ON_RESUME) {
-				notificationsEnabled = reminderManager.areNotificationsEnabled()
-			}
+			if (event == Lifecycle.Event.ON_RESUME) permissionRevision++
 		}
-
 		lifecycleOwner.lifecycle.addObserver(observer)
-
-		onDispose {
-			lifecycleOwner.lifecycle.removeObserver(observer)
-		}
+		onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
 	}
+	LaunchedEffect(access, permissionRevision) {
+		val allowed = reminderManager.readNotificationAccess()
+		notificationsEnabled = allowed
+		reminderState = access.update(allowed)
+	}
+	val remindersEnabled = reminderState == ReminderAccess.Active
 	var downloadResolution by remember { mutableStateOf(appSettings.getDownloadResolution()) }
 	var keepScreenAwake by remember { mutableStateOf(appSettings.isKeepScreenAwake()) }
 	var downloadWifiOnly by remember { mutableStateOf(appSettings.isDownloadWifiOnly()) }
@@ -737,23 +742,19 @@ fun ProfileScreen(
 							)
 							Spacer(Modifier.weight(1f))
 							Switch(
-								enabled = reminderUser != null,
+								enabled = reminderState != null && reminderUser != null && reminderUser == prefs.owner(),
 								checked = remindersEnabled,
 								onCheckedChange = toggle@{ enabled ->
 									if (reminderUser == null || reminderUser != prefs.owner()) return@toggle
-									remindersEnabled = enabled
-									prefs.setEnabled(reminderUser, enabled)
-
-									if (enabled) {
-										reminderManager.enableMorningAndEvening()
-									} else {
-										reminderManager.disableMorningAndEvening()
+									reminderState = access.update(notificationsEnabled, enabled)
+									if (enabled && reminderState == ReminderAccess.Blocked) {
+										requestNotifications()
 									}
 								}
 							)
 						}
 					}
-					if (remindersEnabled && !notificationsEnabled) {
+					if (reminderState == ReminderAccess.Blocked) {
 						Surface(
 							modifier = Modifier.fillMaxWidth(),
 							shape = RoundedCornerShape(16.dp),
@@ -776,6 +777,12 @@ fun ProfileScreen(
 									modifier = Modifier.fillMaxWidth()
 								) {
 									Text(stringResource(Res.string.open_notification_settings))
+								}
+								TextButton(
+									onClick = { reminderState = access.update(false, false) },
+									modifier = Modifier.fillMaxWidth()
+								) {
+									Text(stringResource(Res.string.keep_reminders_off))
 								}
 							}
 						}
