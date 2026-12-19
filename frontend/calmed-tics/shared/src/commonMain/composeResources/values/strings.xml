@@ -77,6 +77,9 @@
     <string name="edit_condition_info">Edit Condition Info</string>
     <string name="profile_error">We couldn’t load your profile details.</string>
     <string name="error_prefix">Error: %1$s</string>
+    <string name="video_connection_lost">Internet connection lost</string>
+    <string name="video_reconnecting">Reconnecting…</string>
+    <string name="video_connection_failed">Video connection interrupted</string>
     <string name="retry">Retry</string>
     <string name="loading">Loading...</string>
     <string name="edit_profile">Edit profile</string>

@@ -9,6 +9,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.OptIn
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -204,14 +205,14 @@ actual fun VideoPlayer(
 	LaunchedEffect(muxPlayer, mediaItems) {
 		if (mediaItems.isEmpty()) return@LaunchedEffect
 
-		val resuming = muxPlayer.mediaItemCount > 0 &&
-			muxPlayer.playbackState != Player.STATE_IDLE
+		val resuming = muxPlayer.mediaItemCount > 0
+		val shouldPlay = if (resuming) muxPlayer.playWhenReady else autoPlay
 		val index = if (resuming) muxPlayer.currentMediaItemIndex else latestStartIndex
 		val position = if (resuming) muxPlayer.currentPosition else 0L
 
 		muxPlayer.setMediaItems(mediaItems, index.coerceIn(0, mediaItems.lastIndex), position)
 		muxPlayer.prepare()
-		muxPlayer.playWhenReady = autoPlay && !isCasting
+		muxPlayer.playWhenReady = shouldPlay && !isCasting
 	}
 
 	LaunchedEffect(muxPlayer, muted) {
@@ -254,7 +255,11 @@ actual fun VideoPlayer(
 
 	val activePlayer: Player = if (isCasting) remote ?: muxPlayer else muxPlayer
 
-	DisposableEffect(activePlayer, currentOnIndexChanged) {
+	val stream = items.getOrNull(startIndex)?.playbackId
+	val streaming = !isCasting && stream != null && stream !in downloadedPlaybackIds
+	val recovery = remember(activePlayer, stream, startIndex, streaming) { StreamRecovery() }
+
+	DisposableEffect(activePlayer, recovery) {
 		val listener = object : Player.Listener {
 			override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
 				currentOnIndexChanged(activePlayer.currentMediaItemIndex)
@@ -265,6 +270,13 @@ actual fun VideoPlayer(
 			}
 
 			override fun onPlayerError(error: PlaybackException) {
+				if (streaming && error.isStreamConnectionFailure() &&
+					activePlayer.currentMediaItemIndex == startIndex
+				) {
+					recovery.failed()
+					return
+				}
+				recovery.reset()
 				val isNetworkError = error.errorCode ==
 					PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
 					error.errorCode ==
@@ -279,41 +291,46 @@ actual fun VideoPlayer(
 		onDispose { activePlayer.removeListener(listener) }
 	}
 
-	AndroidView(
-		factory = { ctx ->
-			PlayerView(ctx).apply {
-				layoutParams = FrameLayout.LayoutParams(
-					ViewGroup.LayoutParams.MATCH_PARENT,
-					ViewGroup.LayoutParams.MATCH_PARENT
-				)
-				setBackgroundColor(android.graphics.Color.BLACK)
-				setShutterBackgroundColor(android.graphics.Color.BLACK)
-				useController = true
-				controllerAutoShow = true
-				controllerShowTimeoutMs = 3000
-				controllerHideOnTouch = true
-				setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-				setControllerVisibilityListener(
-					PlayerView.ControllerVisibilityListener { visibility ->
-						currentOnControlsVisibilityChanged(visibility == View.VISIBLE)
+	Box(modifier) {
+		AndroidView(
+			factory = { ctx ->
+				PlayerView(ctx).apply {
+					layoutParams = FrameLayout.LayoutParams(
+						ViewGroup.LayoutParams.MATCH_PARENT,
+						ViewGroup.LayoutParams.MATCH_PARENT
+					)
+					setBackgroundColor(android.graphics.Color.BLACK)
+					setShutterBackgroundColor(android.graphics.Color.BLACK)
+					useController = true
+					controllerAutoShow = true
+					controllerShowTimeoutMs = 3000
+					controllerHideOnTouch = true
+					setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+					setControllerVisibilityListener(
+						PlayerView.ControllerVisibilityListener { visibility ->
+							currentOnControlsVisibilityChanged(visibility == View.VISIBLE)
+						}
+					)
+					if (allowFullscreen) {
+						setFullscreenButtonClickListener { shouldBeFullscreen ->
+							currentOnFullscreenToggle(shouldBeFullscreen)
+						}
+					} else {
+						setFullscreenButtonClickListener(null)
 					}
-				)
-				if (allowFullscreen) {
-					setFullscreenButtonClickListener { shouldBeFullscreen ->
-						currentOnFullscreenToggle(shouldBeFullscreen)
-					}
-				} else {
-					setFullscreenButtonClickListener(null)
+					player = activePlayer
 				}
-				player = activePlayer
-			}
-		},
-		update = { view ->
-			view.player = activePlayer
-			view.setFullscreenButtonState(isFullscreen)
-		},
-		modifier = modifier,
-	)
+			},
+			update = { view ->
+				view.player = activePlayer
+				view.setFullscreenButtonState(isFullscreen)
+			},
+			modifier = Modifier.matchParentSize(),
+		)
+		if (streaming) {
+			StreamConnectionNotice(muxPlayer, startIndex, recovery)
+		}
+	}
 }
 
 private fun VideoItem.toMuxMediaItem(
@@ -344,3 +361,5 @@ private fun VideoQuality.toPlaybackResolution(): PlaybackResolution = when (this
 	VideoQuality.R720 -> PlaybackResolution.HD_720
 	VideoQuality.R1080 -> PlaybackResolution.FHD_1080
 }
+
+internal actual val playerHandlesNetworkLoss: Boolean = true

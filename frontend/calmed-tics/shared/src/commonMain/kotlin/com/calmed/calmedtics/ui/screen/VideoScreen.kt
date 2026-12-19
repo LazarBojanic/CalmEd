@@ -77,6 +77,7 @@ import com.calmed.calmedtics.ui.component.VideoItem
 import com.calmed.calmedtics.ui.component.VideoOverlayButton
 import com.calmed.calmedtics.ui.component.VideoPlaybackError
 import com.calmed.calmedtics.ui.component.VideoPlayer
+import com.calmed.calmedtics.ui.component.playerHandlesNetworkLoss
 import com.calmed.calmedtics.ui.component.VideoPlayerDownloadButton
 import com.calmed.calmedtics.ui.component.video.PlayerOverlayControls
 import com.calmed.calmedtics.ui.component.rememberDeviceLandscape
@@ -189,7 +190,7 @@ fun VideoScreen(
 	}
 
 	LaunchedEffect(current.playbackId, offline, currentDownloaded) {
-		if (offline && !currentDownloaded) {
+		if (!playerHandlesNetworkLoss && offline && !currentDownloaded) {
 			playbackError = VideoPlaybackError.Network
 		}
 	}

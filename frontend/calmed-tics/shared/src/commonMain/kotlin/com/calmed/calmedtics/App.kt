@@ -41,6 +41,7 @@ import com.calmed.calmedtics.service.specification.DownloadEventType
 import com.calmed.calmedtics.service.specification.IVideoDownloadManager
 import com.calmed.calmedtics.theme.AppTheme
 import com.calmed.calmedtics.ui.component.ConnectivityBanner
+import com.calmed.calmedtics.ui.component.playerHandlesNetworkLoss
 import com.calmed.calmedtics.ui.component.ToastCenter
 import com.calmed.calmedtics.ui.component.ToastKind
 import com.calmed.calmedtics.util.ConnectivityMonitor
@@ -172,7 +173,9 @@ fun App() {
 					entryProvider = entryProvider
 				)
 
-				if (backStack.lastOrNull() !is AppRoute.Offline) {
+				if (backStack.lastOrNull() !is AppRoute.Offline &&
+					!(playerHandlesNetworkLoss && backStack.lastOrNull() is AppRoute.Video)
+				) {
 					ConnectivityBanner(
 						modifier = Modifier
 							.align(Alignment.TopCenter)
