@@ -65,10 +65,8 @@ class AuthService(
 
     override suspend fun tryRefresh(): Boolean {
         val staleAccessToken = tokenStore.getToken()?.access
-        repeat(2) {
-            if (appHttpClient.refreshTokens(staleAccessToken) != null) return true
-        }
-        return false
+        // Refresh can rotate credentials. Do not replay a POST after an ambiguous timeout.
+        return appHttpClient.refreshTokens(staleAccessToken) != null
     }
 
     private suspend fun storeTokenIfValid(token: TokenDto?): Boolean {

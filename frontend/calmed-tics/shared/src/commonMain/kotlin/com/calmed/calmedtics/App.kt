@@ -9,7 +9,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import kotlinx.coroutines.flow.collectLatest
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
@@ -34,23 +38,18 @@ import com.calmed.calmedtics.navigation.OfflineReason
 import com.calmed.calmedtics.navigation.OfflineReturnRoute
 import com.calmed.calmedtics.repository.DownloadedVideosRepository
 import com.calmed.calmedtics.service.specification.DownloadEventType
-import com.calmed.calmedtics.service.specification.IAuthService
 import com.calmed.calmedtics.service.specification.IVideoDownloadManager
-import com.calmed.calmedtics.store.ITokenStore
 import com.calmed.calmedtics.theme.AppTheme
 import com.calmed.calmedtics.ui.component.ConnectivityBanner
 import com.calmed.calmedtics.ui.component.ToastCenter
 import com.calmed.calmedtics.ui.component.ToastKind
 import com.calmed.calmedtics.util.ConnectivityMonitor
 import com.calmed.calmedtics.util.NetworkType
-import com.calmed.calmedtics.util.ServiceAvailability
-import com.calmed.calmedtics.util.ServiceAvailabilityChecker
 import io.ktor.client.HttpClient
 import org.koin.compose.koinInject
 import org.koin.compose.navigation3.koinEntryProvider
 import org.koin.core.annotation.KoinExperimentalAPI
 import com.calmed.calmedtics.service.implementation.ProgressSyncService
-import androidx.compose.runtime.LaunchedEffect
 
 @OptIn(ExperimentalCoilApi::class, KoinExperimentalAPI::class)
 @Composable
@@ -70,9 +69,6 @@ fun App() {
 	val videoDownloadManager: IVideoDownloadManager = koinInject()
 	val downloadedVideosRepository: DownloadedVideosRepository = koinInject()
 	val connectivityMonitor: ConnectivityMonitor = koinInject()
-	val serviceChecker: ServiceAvailabilityChecker = koinInject()
-	val authService: IAuthService = koinInject()
-	val tokenStore: ITokenStore = koinInject()
 	val progressSyncService: ProgressSyncService = koinInject()
 
 	LaunchedEffect(progressSyncService) {
@@ -88,83 +84,25 @@ fun App() {
 	navigator.attach(backStack)
 	val entryProvider = koinEntryProvider<NavKey>()
 
-	LaunchedEffect(
-		connectivityMonitor,
-		navigator,
-		backStack,
-		serviceChecker,
-		authService,
-		tokenStore,
-		offlineReturnRoute,
-	) {
-		var previous = connectivityMonitor.awaitCurrent()
-		connectivityMonitor.network.collect { current ->
-			val last = previous
-			previous = current
+	val owner = LocalLifecycleOwner.current
+	LaunchedEffect(owner, connectivityMonitor) {
+		owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+			connectivityMonitor.reconcileWhileVisible()
+		}
+	}
 
-			if (last != NetworkType.None && current == NetworkType.None) {
-				when (val route = backStack.lastOrNull()) {
-					null,
-					is AppRoute.Splash,
-					is AppRoute.Login,
-					is AppRoute.Register,
-					is AppRoute.ForgotPassword,
-					is AppRoute.Video -> Unit
-
-					is AppRoute.Offline -> {
-						if (route.reason != OfflineReason.NoInternet) {
-							navigator.resetTo(AppRoute.Offline(OfflineReason.NoInternet))
-						}
-					}
-
-					else -> {
-						offlineReturnRoute.save(
-							backStack.mapNotNull { it as? AppRoute }
-						)
-						navigator.resetTo(AppRoute.Offline(OfflineReason.NoInternet))
-					}
-				}
-			} else if (last == NetworkType.None && current != NetworkType.None) {
-				val route = backStack.lastOrNull()
-				if (route is AppRoute.Offline && offlineReturnRoute.peek() != null) {
-					when (serviceChecker.check()) {
-						ServiceAvailability.Online -> {
-							if (backStack.lastOrNull() is AppRoute.Offline) {
-								val token = tokenStore.getToken()
-								when {
-									token?.refresh.isNullOrBlank() -> {
-										offlineReturnRoute.clear()
-										navigator.resetTo(AppRoute.Login)
-									}
-
-									!authService.tryRefresh() -> {
-										offlineReturnRoute.clear()
-										navigator.resetTo(AppRoute.Login)
-									}
-
-									else -> {
-										if (backStack.lastOrNull() is AppRoute.Offline) {
-											offlineReturnRoute.consume()?.let {
-												navigator.restore(it)
-											}
-										}
-									}
-								}
-							}
-						}
-
-						ServiceAvailability.BackendUnavailable -> {
-							val currentRoute = backStack.lastOrNull()
-							if (currentRoute is AppRoute.Offline &&
-								currentRoute.reason != OfflineReason.ServiceUnavailable
-							) {
-								navigator.resetTo(AppRoute.Offline(OfflineReason.ServiceUnavailable))
-							}
-						}
-
-						ServiceAvailability.NoInternet -> Unit
-					}
-				}
+	// A loss can arrive on Splash before Main is composed. Observe both the route
+	// and the current state, even when there was no previous online emission.
+	val currentRoute = backStack.lastOrNull() as? AppRoute
+	LaunchedEffect(currentRoute, connectivityMonitor, navigator, offlineReturnRoute) {
+		val route = currentRoute ?: return@LaunchedEffect
+		connectivityMonitor.network.collectLatest { current ->
+			if (shouldOpenOffline(route, current) &&
+				connectivityMonitor.awaitCurrent() == NetworkType.None &&
+				navigator.isCurrent(route)
+			) {
+				offlineReturnRoute.save(backStack.mapNotNull { it as? AppRoute })
+				navigator.resetTo(AppRoute.Offline(OfflineReason.NoInternet))
 			}
 		}
 	}
@@ -243,5 +181,15 @@ fun App() {
 				}
 			}
 		}
+	}
+}
+
+
+internal fun shouldOpenOffline(route: AppRoute, network: NetworkType): Boolean {
+	if (network != NetworkType.None) return false
+	return when (route) {
+		AppRoute.Splash, AppRoute.Login, AppRoute.Register, AppRoute.ForgotPassword,
+		is AppRoute.Video, is AppRoute.Offline -> false
+		else -> true
 	}
 }

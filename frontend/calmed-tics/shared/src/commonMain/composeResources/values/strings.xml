@@ -26,6 +26,9 @@
     <string name="tab_home">Home</string>
     <string name="tab_exercises">Exercises</string>
     <string name="tab_profile">Profile</string>
+    <string name="connection_slow_title">Slow or unstable connection</string>
+    <string name="connection_slow_message">We could not reach CalmEd reliably. Try again or watch a downloaded video.</string>
+    <string name="connection_waiting">Connecting is taking longer than usual. We are still trying.</string>
     <string name="offline_label">Offline</string>
     <string name="you_are_offline">You are offline</string>
     <string name="offline_description">Only videos already downloaded to this device are available.</string>
