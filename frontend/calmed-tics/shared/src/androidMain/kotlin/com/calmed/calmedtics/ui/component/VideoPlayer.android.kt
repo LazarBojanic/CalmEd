@@ -1,6 +1,9 @@
 package com.calmed.calmedtics.ui.component
 
 import android.content.pm.ActivityInfo
+import android.content.pm.ApplicationInfo
+import android.os.Build
+import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -29,6 +32,8 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.ui.PlayerView
 import com.calmed.calmedtics.cast.AndroidCastController
 import com.calmed.calmedtics.cast.CastLocalState
@@ -63,7 +68,9 @@ actual fun VideoPlayer(
 	val activity = LocalActivity.current
 	val downloadManager: IVideoDownloadManager = koinInject()
 	val castController: AndroidCastController = koinInject()
-	val isCasting by castController.isCasting.collectAsStateWithLifecycle(LocalLifecycleOwner.current)
+	val remote by castController.player.collectAsStateWithLifecycle(LocalLifecycleOwner.current)
+	val sessionActive by castController.isCasting.collectAsStateWithLifecycle(LocalLifecycleOwner.current)
+	val isCasting = sessionActive && remote != null
 	val downloadStates by
 		downloadManager.states.collectAsStateWithLifecycle(LocalLifecycleOwner.current)
 	val currentOnIndexChanged by rememberUpdatedState(onIndexChanged)
@@ -79,6 +86,28 @@ actual fun VideoPlayer(
 			.enableSmartCache(true)
 			.applyExoConfig {
 				setHandleAudioBecomingNoisy(true)
+				// Debug only: API 37 emu64xa can fail after the Goldfish AVC codec starts.
+				if ((context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0 &&
+					Build.VERSION.SDK_INT == 37 && Build.DEVICE == "emu64xa"
+				) {
+					val selector = MediaCodecSelector { mime, secure, tunneled ->
+						val codecs = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneled)
+						if (mime == MimeTypes.VIDEO_H264 && !secure && !tunneled) {
+							val ranked = codecs.sortedBy { codec ->
+								when {
+									codec.name == "c2.goldfish.h264.decoder" -> 2
+									codec.softwareOnly -> 0
+									else -> 1
+								}
+							}
+							Log.d("CalmEdCodec", "AVC candidates: " + ranked.joinToString { it.name })
+							ranked
+						} else {
+							codecs
+						}
+					}
+					setRenderersFactory(DefaultRenderersFactory(context).setMediaCodecSelector(selector))
+				}
 			}
 			.build()
 	}
@@ -89,7 +118,7 @@ actual fun VideoPlayer(
 
 	LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
 		muxPlayer.pause()
-		castController.remotePlayer.pause()
+		castController.pauseRemote()
 	}
 
 	val windowInfo = LocalWindowInfo.current
@@ -165,7 +194,10 @@ actual fun VideoPlayer(
 		}
 	}
 
-	val castMediaItems = remember(items, quality) {
+	LaunchedEffect(castController) { castController.startIfSupported() }
+
+	val castMediaItems = remember(items, quality, remote) {
+		if (remote == null) return@remember emptyList<MediaItem>()
 		items.map { item -> item.toMuxMediaItem(quality, forCast = true) }
 	}
 
@@ -179,7 +211,7 @@ actual fun VideoPlayer(
 
 		muxPlayer.setMediaItems(mediaItems, index.coerceIn(0, mediaItems.lastIndex), position)
 		muxPlayer.prepare()
-		muxPlayer.playWhenReady = autoPlay
+		muxPlayer.playWhenReady = autoPlay && !isCasting
 	}
 
 	LaunchedEffect(muxPlayer, muted) {
@@ -220,7 +252,7 @@ actual fun VideoPlayer(
 		}
 	}
 
-	val activePlayer: Player = if (isCasting) castController.remotePlayer else muxPlayer
+	val activePlayer: Player = if (isCasting) remote ?: muxPlayer else muxPlayer
 
 	DisposableEffect(activePlayer, currentOnIndexChanged) {
 		val listener = object : Player.Listener {
