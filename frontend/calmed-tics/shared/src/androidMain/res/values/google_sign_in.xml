@@ -1,0 +1,16 @@
+<resources>
+    <string name="calmed_google_title">Sign in with Google</string>
+    <string name="calmed_gms_update_needed">Google Play services is out of date. Update it to sign in with Google, then return to CalmEd and try again.</string>
+    <string name="calmed_gms_missing">Install Google Play services to sign in with Google, then return to CalmEd and try again.</string>
+    <string name="calmed_gms_disabled">Google Play services is disabled. Enable it in Settings, then try again.</string>
+    <string name="calmed_gms_updating">Google Play services is updating. Try again when the update finishes.</string>
+    <string name="calmed_gms_invalid">This device does not have a valid installation of Google Play services. Try another sign-in method.</string>
+    <string name="calmed_gms_provider">Google sign-in is unavailable. Check for updates to Google Play services or try another sign-in method.</string>
+    <string name="calmed_google_account_missing">No Google account is available. Add an account in your device settings and try again.</string>
+    <string name="calmed_google_sign_in_failed">Could not sign in with Google. Try again or use another sign-in method.</string>
+    <string name="calmed_gms_update">Update</string>
+    <string name="calmed_gms_install">Install</string>
+    <string name="calmed_gms_settings">Open settings</string>
+    <string name="calmed_gms_check">Check for updates</string>
+    <string name="calmed_gms_open_failed">Could not open this page. Check Google Play services in your device settings.</string>
+</resources>

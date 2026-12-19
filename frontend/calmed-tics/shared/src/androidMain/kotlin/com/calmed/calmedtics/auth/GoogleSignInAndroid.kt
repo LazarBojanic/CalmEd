@@ -6,7 +6,12 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.GetCredentialResponse
-import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
 import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -75,24 +80,59 @@ private suspend fun buttonInteractiveFlow(activity: Activity): String {
 	return extractGoogleIdToken(response.credential)
 }
 
-actual suspend fun getGoogleIdToken(): String {
-	val activity = activityProvider?.invoke()
-		?: error("GoogleAuth activity provider not set. Call setGoogleAuthActivityProvider() in MainActivity.")
+private val googleSignInLock = Mutex()
 
-	try {
-		return tryReturningUserFlow(activity)
-	} catch (t: Throwable) {
-	}
+actual suspend fun getGoogleIdToken(): String = withContext(Dispatchers.Main.immediate) {
+    val activity = activityProvider?.invoke()
+        ?.takeUnless { it.isFinishing || it.isDestroyed }
+        ?: error("No active Google Sign-In activity")
+    if (!googleSignInLock.tryLock()) throw GoogleSignInHandled()
+    try {
+        requestGoogleToken(
+            check = {
+                try {
+                    playServicesIssue(activity)
+                } catch (_: RuntimeException) {
+                    GoogleSignInIssue.FAILED
+                }
+            },
+            returning = { tryReturningUserFlow(activity) },
+            interactive = { buttonInteractiveFlow(activity) },
+            show = { showGoogleSignInIssue(activity, it) }
+        )
+    } finally {
+        googleSignInLock.unlock()
+    }
+}
 
-	return try {
-		buttonInteractiveFlow(activity)
-	} catch (e: NoCredentialException) {
-		throw IllegalStateException(
-			"Credential Manager couldn't find any Google credentials to use. " +
-				"On emulator: ensure a Google Play system image, sign into Play Store, and update Google Play services.",
-			e
-		)
-	} catch (e: GetCredentialException) {
-		throw e
-	}
+internal suspend fun requestGoogleToken(
+    check: () -> GoogleSignInIssue?,
+    returning: suspend () -> String,
+    interactive: suspend () -> String,
+    show: (GoogleSignInIssue) -> Unit
+): String {
+    fun stop(issue: GoogleSignInIssue): Nothing {
+        show(issue)
+        throw GoogleSignInHandled()
+    }
+    check()?.let { stop(it) }
+    val token = try {
+        try {
+            returning()
+        } catch (_: NoCredentialException) {
+            interactive()
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: GetCredentialCancellationException) {
+        throw GoogleSignInHandled()
+    } catch (_: NoCredentialException) {
+        stop(check() ?: GoogleSignInIssue.NO_ACCOUNT)
+    } catch (_: GetCredentialProviderConfigurationException) {
+        stop(check() ?: GoogleSignInIssue.PROVIDER)
+    } catch (_: Exception) {
+        stop(check() ?: GoogleSignInIssue.FAILED)
+    }
+    if (token.isBlank()) stop(GoogleSignInIssue.FAILED)
+    return token
 }

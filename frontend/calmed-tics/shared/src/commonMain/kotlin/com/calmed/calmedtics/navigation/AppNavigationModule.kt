@@ -17,6 +17,7 @@ import calmedtics.shared.generated.resources.no_internet_connection
 import calmedtics.shared.generated.resources.service_unavailable_error
 import calmedtics.shared.generated.resources.user_info_missing
 import com.calmed.calmedtics.auth.getGoogleIdToken
+import com.calmed.calmedtics.auth.GoogleSignInHandled
 import com.calmed.calmedtics.auth.launchAppleSignIn
 import com.calmed.calmedtics.logging.AppLog
 import com.calmed.calmedtics.logging.LogTags
@@ -179,6 +180,8 @@ val appNavigationModule = module {
 						if (ok) {
 							navigator.resetTo(session.nextRouteOrNull() ?: AppRoute.Login)
 						}
+					} catch (_: GoogleSignInHandled) {
+						return@launch
 					} catch (t: Throwable) {
 						log.error("GoogleSignIn failed", t)
 					}
@@ -212,6 +215,8 @@ val appNavigationModule = module {
 						if (ok) {
 							navigator.resetTo(session.nextRouteOrNull() ?: AppRoute.Login)
 						}
+					} catch (_: GoogleSignInHandled) {
+						return@launch
 					} catch (t: Throwable) {
 						log.error("GoogleSignIn Register failed", t)
 					}
