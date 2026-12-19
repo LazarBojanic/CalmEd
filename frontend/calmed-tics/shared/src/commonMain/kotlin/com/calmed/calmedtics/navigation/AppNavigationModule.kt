@@ -84,6 +84,8 @@ val appNavigationModule = module {
 		SplashScreen()
 
 		LaunchedEffect(Unit) {
+			// Clean up pre-upgrade reminders even if the device starts offline.
+			tokenStore.getToken()
 			when (serviceChecker.check()) {
 				ServiceAvailability.NoInternet -> {
 					navigator.resetTo(AppRoute.Offline(OfflineReason.NoInternet))
@@ -120,6 +122,12 @@ val appNavigationModule = module {
 	}
 
 	navigation<AppRoute.Login> {
+		val reminders = get<com.calmed.calmedtics.reminders.ReminderSession>()
+		LaunchedEffect(reminders) {
+			runCatching { reminders.signedOut() }.onFailure {
+				log.error("Could not clear reminders on return to login")
+			}
+		}
 		val navigator = get<AppNavigator>()
 		val offlineReturnRoute = get<OfflineReturnRoute>()
 		val session = koinAppViewModel<SessionViewModel>()

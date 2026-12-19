@@ -4,6 +4,9 @@ import calmedtics.shared.BuildConfig
 import com.calmed.calmedtics.logging.AppLog
 import com.calmed.calmedtics.logging.LogTags
 import com.calmed.calmedtics.settings.AppSettings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import platform.Foundation.NSBundle
 import platform.Foundation.NSDateComponents
 import platform.UserNotifications.*
@@ -12,6 +15,7 @@ class IosReminderManager(
     private val appSettings: AppSettings,
 ) : ReminderManager {
 
+    private val generation = ReminderGeneration()
     private val center = UNUserNotificationCenter.currentNotificationCenter()
     private val log = AppLog(LogTags.REMINDERS)
 
@@ -19,9 +23,29 @@ class IosReminderManager(
         NSBundle.mainBundle.localizedStringForKey(key, null, null)
 
     override fun enableMorningAndEvening() {
-        requestPermissionIfNeeded()
+        val prefs = appSettings.reminders
+        val owner = prefs.owner() ?: return disableMorningAndEvening()
+        if (!prefs.enabled(owner)) return disableMorningAndEvening()
         disableMorningAndEvening()
+        val requestGeneration = generation.current()
+        center.requestAuthorizationWithOptions(
+            options = UNAuthorizationOptionAlert or UNAuthorizationOptionSound or UNAuthorizationOptionBadge
+        ) { granted, error ->
+            if (granted && error == null) {
+                CoroutineScope(Dispatchers.Main).launch {
+                    if (!generation.accepts(requestGeneration, owner, prefs)) {
+                        return@launch
+                    }
+                    scheduleAuthorized(owner)
+                }
+            } else {
+                log.warn("Reminder notification permission unavailable")
+            }
+        }
+    }
 
+    private fun scheduleAuthorized(owner: String) {
+        val prefs = appSettings.reminders
         if (BuildConfig.notificationDebug) {
             log.debug("scheduling test notifications (10s, 20s)")
             scheduleAfterSeconds(
@@ -37,8 +61,8 @@ class IosReminderManager(
                 body = localized("reminder_test_body_20s")
             )
         } else {
-            val morningTime = appSettings.getMorningReminderTime().split(":")
-            val eveningTime = appSettings.getEveningReminderTime().split(":")
+            val morningTime = prefs.morning(owner).split(":")
+            val eveningTime = prefs.evening(owner).split(":")
 
             val mHour = morningTime.getOrNull(0)?.toIntOrNull() ?: 9
             val mMin = morningTime.getOrNull(1)?.toIntOrNull() ?: 0
@@ -65,6 +89,7 @@ class IosReminderManager(
     }
 
     override fun disableMorningAndEvening() {
+        generation.invalidate()
         center.removePendingNotificationRequestsWithIdentifiers(
             listOf("morning_reminder", "evening_reminder", "test_morning_10s", "test_evening_20s")
         )
@@ -72,18 +97,6 @@ class IosReminderManager(
             listOf("morning_reminder", "evening_reminder", "test_morning_10s", "test_evening_20s")
         )
         log.debug("cleared pending and delivered reminders")
-    }
-
-    private fun requestPermissionIfNeeded() {
-        center.requestAuthorizationWithOptions(
-            options = UNAuthorizationOptionAlert or UNAuthorizationOptionSound or UNAuthorizationOptionBadge
-        ) { granted, error ->
-            if (error != null) {
-                log.warn("permission error ${error.localizedDescription ?: "unknown"}")
-            } else {
-                log.debug("permission granted=${if (granted) "true" else "false"}")
-            }
-        }
     }
 
     private fun scheduleDaily(
@@ -115,7 +128,9 @@ class IosReminderManager(
             trigger = trigger
         )
 
-        center.addNotificationRequest(request) { _ -> }
+        center.addNotificationRequest(request) { error ->
+            if (error != null) log.warn("Could not schedule reminder")
+        }
         log.debug("scheduled daily id=$id at ${hour.toString().padStart(2, '0')}:${minute.toString().padStart(2, '0')}")
     }
     private fun scheduleAfterSeconds(
@@ -141,7 +156,9 @@ class IosReminderManager(
             trigger = trigger
         )
 
-        center.addNotificationRequest(request) { _ -> }
+        center.addNotificationRequest(request) { error ->
+            if (error != null) log.warn("Could not schedule reminder")
+        }
         log.debug("scheduled test id=$id in ${seconds}s")
     }
 }

@@ -38,7 +38,7 @@ fun androidModule(appContext: Context) = module {
     single<ConnectivityMonitor> { AndroidConnectivityMonitor(appContext) }
 
     single<RefreshTokenStorage> { AndroidRefreshTokenStorage(appContext) }
-    single<ITokenStore> { TokenStore(get()) }
+    single<ITokenStore> { TokenStore(get(), get<com.calmed.calmedtics.reminders.ReminderSession>()) }
 
     single<AppDatabase> { getAppDatabase(getDatabaseBuilder(appContext)) }
     single { get<AppDatabase>().getUserDao() }

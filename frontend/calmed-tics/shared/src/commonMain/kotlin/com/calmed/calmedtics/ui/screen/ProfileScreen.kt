@@ -140,7 +140,9 @@ fun ProfileScreen(
 			progressRepository.observePendingCount(userId)
 		} ?: flowOf(0)
 	}.collectAsStateWithLifecycle(initialValue = 0)
-	var remindersEnabled by remember { mutableStateOf(appSettings.isRemindersEnabled()) }
+	val reminderUser = user?.id?.takeIf { it.isNotBlank() }
+	val prefs = appSettings.reminders
+	var remindersEnabled by remember(reminderUser) { mutableStateOf(prefs.enabled(reminderUser)) }
 	var notificationsEnabled by remember {
 		mutableStateOf(reminderManager.areNotificationsEnabled())
 	}
@@ -189,12 +191,6 @@ fun ProfileScreen(
 	val ticDuration = remember { mutableStateOf(userInfo?.ticDuration ?: TicDuration.ZERO_TO_ONE_YEAR) }
 	val goal = remember { mutableStateOf(userInfo?.goal ?: "") }
 	val ageText = remember { mutableStateOf(age.intValue.toString()) }
-
-	LaunchedEffect(Unit) {
-		if (remindersEnabled) {
-			reminderManager.enableMorningAndEvening()
-		}
-	}
 
 	LaunchedEffect(userInfo?.id) {
 		preferredName.value = userInfo?.preferredName ?: ""
@@ -715,10 +711,10 @@ fun ProfileScreen(
 				}
 			}
 
-			item {
+			item(key = "reminders:${reminderUser.orEmpty()}") {
 				InfoSection(title = stringResource(Res.string.reminders)) {
-					var morningTime by remember { mutableStateOf(appSettings.getMorningReminderTime()) }
-					var eveningTime by remember { mutableStateOf(appSettings.getEveningReminderTime()) }
+					var morningTime by remember(reminderUser) { mutableStateOf(prefs.morning(reminderUser)) }
+					var eveningTime by remember(reminderUser) { mutableStateOf(prefs.evening(reminderUser)) }
 
 					Surface(
 						modifier = Modifier.fillMaxWidth(),
@@ -741,10 +737,12 @@ fun ProfileScreen(
 							)
 							Spacer(Modifier.weight(1f))
 							Switch(
+								enabled = reminderUser != null,
 								checked = remindersEnabled,
-								onCheckedChange = { enabled ->
+								onCheckedChange = toggle@{ enabled ->
+									if (reminderUser == null || reminderUser != prefs.owner()) return@toggle
 									remindersEnabled = enabled
-									appSettings.setRemindersEnabled(enabled)
+									prefs.setEnabled(reminderUser, enabled)
 
 									if (enabled) {
 										reminderManager.enableMorningAndEvening()
@@ -788,9 +786,10 @@ fun ProfileScreen(
 						TimeSlider(
 							label = stringResource(Res.string.morning_reminder_label),
 							initialTime = morningTime,
-							onTimeSelected = {
+							onTimeSelected = change@{
+								if (reminderUser != prefs.owner() || !prefs.enabled(reminderUser)) return@change
 								morningTime = it
-								appSettings.setMorningReminderTime(it)
+								prefs.setMorning(reminderUser, it)
 								reminderManager.enableMorningAndEvening()
 							}
 						)
@@ -800,9 +799,10 @@ fun ProfileScreen(
 						TimeSlider(
 							label = stringResource(Res.string.evening_reminder_label),
 							initialTime = eveningTime,
-							onTimeSelected = {
+							onTimeSelected = change@{
+								if (reminderUser != prefs.owner() || !prefs.enabled(reminderUser)) return@change
 								eveningTime = it
-								appSettings.setEveningReminderTime(it)
+								prefs.setEvening(reminderUser, it)
 								reminderManager.enableMorningAndEvening()
 							}
 						)

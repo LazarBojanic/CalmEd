@@ -5,6 +5,8 @@ import com.russhwolf.settings.Settings
 
 interface PrivateAppPreferences {
 
+    fun remove(key: String)
+
     fun getBoolean(key: String, defaultValue: Boolean): Boolean
 
     fun putBoolean(key: String, value: Boolean)
@@ -17,6 +19,8 @@ interface PrivateAppPreferences {
 private class SettingsPrivateAppPreferences(
     private val settings: Settings
 ) : PrivateAppPreferences {
+
+    override fun remove(key: String) { settings.remove(key) }
 
     override fun getBoolean(
         key: String,
@@ -54,9 +58,6 @@ class AppSettings(
     companion object {
         private const val KEY_SHOW_WELCOME_VIDEO = "showWelcomeVideo"
         private const val KEY_SHOW_COURSE_OVERVIEW = "showCourseOverview"
-        private const val KEY_REMINDERS_ENABLED = "reminders_enabled"
-        private const val KEY_MORNING_REMINDER_TIME = "morning_reminder_time"
-        private const val KEY_EVENING_REMINDER_TIME = "evening_reminder_time"
         private const val KEY_DOWNLOAD_RESOLUTION = "download_resolution"
         private const val KEY_PLAYBACK_RESOLUTION = "playback_resolution"
         private const val KEY_KEEP_SCREEN_AWAKE = "keep_screen_awake"
@@ -109,44 +110,7 @@ class AppSettings(
         )
     }
 
-    fun isRemindersEnabled(): Boolean =
-        privatePreferences.getBoolean(
-            KEY_REMINDERS_ENABLED,
-            false
-        )
-
-    fun setRemindersEnabled(value: Boolean) {
-        privatePreferences.putBoolean(
-            KEY_REMINDERS_ENABLED,
-            value
-        )
-    }
-
-    fun getMorningReminderTime(): String =
-        privatePreferences.getString(
-            KEY_MORNING_REMINDER_TIME,
-            "08:00"
-        )
-
-    fun setMorningReminderTime(value: String) {
-        privatePreferences.putString(
-            KEY_MORNING_REMINDER_TIME,
-            value
-        )
-    }
-
-    fun getEveningReminderTime(): String =
-        privatePreferences.getString(
-            KEY_EVENING_REMINDER_TIME,
-            "17:00"
-        )
-
-    fun setEveningReminderTime(value: String) {
-        privatePreferences.putString(
-            KEY_EVENING_REMINDER_TIME,
-            value
-        )
-    }
+    internal val reminders = ReminderPreferences(privatePreferences)
 
     fun getDownloadResolution(): VideoQuality =
         VideoQuality.fromName(

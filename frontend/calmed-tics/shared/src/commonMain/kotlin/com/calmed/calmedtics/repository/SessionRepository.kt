@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.Dispatchers
+import com.calmed.calmedtics.reminders.ReminderSession
 import kotlinx.coroutines.withContext
 
 enum class SessionFailure {
@@ -41,6 +43,7 @@ class SessionRepository(
 	private val userDao: IUserDao,
 	private val userInfoDao: IUserInfoTicsDao,
 	private val progressRepository: ProgressRepository,
+	private val reminders: ReminderSession? = null,
 ) {
 	private val log = AppLog(LogTags.AUTH)
 	val user: Flow<UserJoined?> =
@@ -151,9 +154,18 @@ class SessionRepository(
 		cacheUser(updatedUser)
 	}
 
-	suspend fun logout() {
+	private suspend fun stopReminders(deletedId: String? = null) {
+		val session = reminders ?: return
+		withContext(NonCancellable + Dispatchers.Main.immediate) {
+			runCatching {
+				if (deletedId == null) session.signedOut() else session.deleted(deletedId)
+			}.onFailure { log.warn("Could not clear reminders", it) }
+		}
+	}
 
+	suspend fun logout() {
 		try {
+			stopReminders()
 
 			authService.logout()
 
@@ -185,7 +197,7 @@ class SessionRepository(
 		}
 
 		try {
-
+			stopReminders(userId)
 			authService.logout()
 
 		} finally {

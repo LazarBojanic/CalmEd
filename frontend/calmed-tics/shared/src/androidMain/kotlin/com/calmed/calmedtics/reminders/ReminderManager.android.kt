@@ -21,11 +21,14 @@ class AndroidReminderManager(
     private val log = AppLog(LogTags.REMINDERS)
 
     override fun enableMorningAndEvening() {
+        val prefs = appSettings.reminders
+        val owner = prefs.owner() ?: return disableMorningAndEvening()
+        if (!prefs.enabled(owner)) return disableMorningAndEvening()
         val permissionGranted = requestNotificationPermissionIfNeeded(context)
         log.debug("enableMorningAndEvening permissionGranted=$permissionGranted debug=${BuildConfig.notificationDebug}")
 
-        val morningTime = appSettings.getMorningReminderTime().split(":")
-        val eveningTime = appSettings.getEveningReminderTime().split(":")
+        val morningTime = prefs.morning(owner).split(":")
+        val eveningTime = prefs.evening(owner).split(":")
 
         val mHour = morningTime.getOrNull(0)?.toIntOrNull() ?: 9
         val mMin = morningTime.getOrNull(1)?.toIntOrNull() ?: 0
@@ -34,10 +37,12 @@ class AndroidReminderManager(
 
         if (BuildConfig.notificationDebug) {
             ReminderScheduler.scheduleTestReminders(
+                owner = owner,
                 context = context
             )
         } else {
             ReminderScheduler.scheduleMorningAndEvening(
+                owner = owner,
                 context = context,
                 morningHour = mHour,
                 morningMinute = mMin,

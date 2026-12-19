@@ -279,6 +279,36 @@ class IosPrivateAppPreferencesTest {
             )
         }
 
+    @Test
+    fun scopedRemindersSurviveReopenAndDeleteOnlyTheirOwner() =
+        isolatedTest { legacy, directory ->
+            legacy.putBoolean("reminders_enabled", true)
+            fun open() = ReminderPreferences(IosPrivateAppPreferences(legacy, directory))
+            val first = open()
+            first.discardLegacy()
+            first.activate("A")
+            assertFalse(first.enabled("A"))
+            first.setEnabled("A", true)
+            first.setMorning("A", "07:25")
+            first.setEvening("A", "20:20")
+            first.deactivate()
+            val next = open()
+            assertNull(next.owner())
+            next.activate("B")
+            assertFalse(next.enabled("B"))
+            assertEquals("08:00", next.morning("B"))
+            next.setEvening("B", "18:00")
+            assertEquals("07:25", next.morning("A"))
+            assertEquals("20:20", next.evening("A"))
+            next.forget("A")
+            val reopened = open()
+            assertFalse(reopened.enabled("A"))
+            assertEquals("08:00", reopened.morning("A"))
+            assertEquals("17:00", reopened.evening("A"))
+            assertEquals("18:00", reopened.evening("B"))
+            assertEquals("B", reopened.owner())
+        }
+
     private fun assertExcludedFromBackup(
         path: String
     ) {

@@ -36,6 +36,15 @@ internal class IosPrivateAppPreferences(
         }
     }
 
+    override fun remove(key: String) {
+        locked {
+            require(isBooleanKey(key) || isStringKey(key))
+            val values = readValues().toMutableMap()
+            if (values.remove(key) != null) writeValues(values)
+            legacySettings.remove(key)
+        }
+    }
+
     override fun getBoolean(
         key: String,
         defaultValue: Boolean
@@ -282,6 +291,7 @@ internal class IosPrivateAppPreferences(
 
     private fun isBooleanKey(key: String): Boolean =
         key == "reminders_enabled" ||
+                key.startsWith("reminders_enabled:") ||
                 key == "showWelcomeVideo" ||
                 key.startsWith("showWelcomeVideo:") ||
                 key == "showCourseOverview" ||
@@ -289,7 +299,10 @@ internal class IosPrivateAppPreferences(
 
     private fun isStringKey(key: String): Boolean =
         key == "morning_reminder_time" ||
-                key == "evening_reminder_time"
+                key == "evening_reminder_time" ||
+                key == "reminder_session_owner" ||
+                key.startsWith("morning_reminder_time:") ||
+                key.startsWith("evening_reminder_time:")
 
     private fun <T> locked(block: () -> T): T {
 

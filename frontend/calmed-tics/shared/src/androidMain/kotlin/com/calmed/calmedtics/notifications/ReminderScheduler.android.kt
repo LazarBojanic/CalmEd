@@ -15,6 +15,7 @@ object ReminderScheduler {
 
     fun scheduleReminder(
         context: Context,
+        owner: String,
         hour: Int,
         minute: Int,
         notificationId: Int,
@@ -24,6 +25,7 @@ object ReminderScheduler {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
         val intent = Intent(context, ExerciseReminderReceiver::class.java).apply {
+            putExtra("reminder_owner", owner)
             putExtra("id", notificationId)
             putExtra("title", title)
             putExtra("text", text)
@@ -62,6 +64,7 @@ object ReminderScheduler {
 
     fun scheduleMorningAndEvening(
         context: Context,
+        owner: String,
         morningHour: Int,
         morningMinute: Int,
         eveningHour: Int,
@@ -69,6 +72,7 @@ object ReminderScheduler {
     ) {
         scheduleReminder(
             context = context,
+            owner = owner,
             hour = morningHour,
             minute = morningMinute,
             notificationId = 4001,
@@ -78,6 +82,7 @@ object ReminderScheduler {
 
         scheduleReminder(
             context = context,
+            owner = owner,
             hour = eveningHour,
             minute = eveningMinute,
             notificationId = 4002,
@@ -88,11 +93,13 @@ object ReminderScheduler {
 
     fun scheduleTestReminders(
         context: Context,
+        owner: String,
         firstDelaySeconds: Int = 10,
         secondDelaySeconds: Int = 20
     ) {
         scheduleReminderAfterSeconds(
             context = context,
+            owner = owner,
             seconds = firstDelaySeconds,
             notificationId = 4101,
             title = context.getString(R.string.reminder_test_title_1),
@@ -101,6 +108,7 @@ object ReminderScheduler {
 
         scheduleReminderAfterSeconds(
             context = context,
+            owner = owner,
             seconds = secondDelaySeconds,
             notificationId = 4102,
             title = context.getString(R.string.reminder_test_title_2),
@@ -116,22 +124,25 @@ object ReminderScheduler {
             context,
             notificationId,
             intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        ) ?: return
 
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         alarmManager.cancel(pendingIntent)
         pendingIntent.cancel()
     }
     fun cancelMorningAndEvening(context: Context) {
-        cancelReminder(context, 4001)
-        cancelReminder(context, 4002)
-        cancelReminder(context, 4101)
-        cancelReminder(context, 4102)
+        for (id in listOf(4001, 4002, 4101, 4102)) {
+            runCatching { cancelReminder(context, id) }
+                .onFailure { log.warn("Unable to cancel reminder alarm", it) }
+            runCatching { androidx.core.app.NotificationManagerCompat.from(context).cancel(id) }
+                .onFailure { log.warn("Unable to remove delivered reminder", it) }
+        }
     }
 
     private fun scheduleReminderAfterSeconds(
         context: Context,
+        owner: String,
         seconds: Int,
         notificationId: Int,
         title: String,
@@ -140,6 +151,7 @@ object ReminderScheduler {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
         val intent = Intent(context, ExerciseReminderReceiver::class.java).apply {
+            putExtra("reminder_owner", owner)
             putExtra("id", notificationId)
             putExtra("title", title)
             putExtra("text", text)
