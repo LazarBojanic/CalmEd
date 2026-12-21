@@ -32,7 +32,7 @@ fun iosModule() = module {
     single<ConnectivityMonitor> { IosConnectivityMonitor() }
 
     single<RefreshTokenStorage> { KeychainRefreshTokenStorage() }
-    single<ITokenStore> { TokenStore(get()) }
+    single<ITokenStore> { TokenStore(get(), get<com.calmed.calmedtics.reminders.ReminderSession>()) }
 
     single<AppDatabase> { getAppDatabase(getDatabaseBuilder()) }
     single { get<AppDatabase>().getUserDao() }

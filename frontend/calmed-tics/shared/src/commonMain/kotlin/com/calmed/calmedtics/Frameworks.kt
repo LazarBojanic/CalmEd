@@ -1,6 +1,8 @@
 package com.calmed.calmedtics
 
 import com.calmed.calmedtics.di.appSettingsModule
+import com.calmed.calmedtics.reminders.ReminderSession
+import com.calmed.calmedtics.settings.AppSettings
 import com.calmed.calmedtics.http.AppApi
 import com.calmed.calmedtics.http.AppHttpClient
 import com.calmed.calmedtics.http.IAppApi
@@ -44,7 +46,8 @@ fun commonModule(baseUrl: String, development: Boolean) = module {
     single {
         ProgressSyncService(get(), get(), get())
     }
-    single { SessionRepository(get(), get(), get(), get(), get(), get()) }
+    single { ReminderSession(get<AppSettings>(), get()) }
+    single { SessionRepository(get(), get(), get(), get(), get(), get(), get<ReminderSession>()) }
     single<IAuthService> { AuthService(get(), get(), get()) }
     single { ServiceAvailabilityChecker(get(), get()) }
     viewModel { AuthViewModel(get()) }

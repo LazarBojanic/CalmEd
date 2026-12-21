@@ -92,3 +92,5 @@ actual fun VideoPlayer(
 		),
 	)
 }
+
+internal actual val playerHandlesNetworkLoss: Boolean = false

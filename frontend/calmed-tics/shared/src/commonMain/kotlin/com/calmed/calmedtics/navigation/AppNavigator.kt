@@ -13,6 +13,8 @@ class AppNavigator {
 	private fun requireBackStack(): NavBackStack<NavKey> =
 		backStack ?: error("AppNavigator back stack has not been attached")
 
+	fun isCurrent(route: NavKey): Boolean = requireBackStack().lastOrNull() == route
+
 	fun goTo(route: NavKey) {
 		requireBackStack().add(route)
 	}

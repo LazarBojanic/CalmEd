@@ -26,6 +26,9 @@
     <string name="tab_home">Home</string>
     <string name="tab_exercises">Exercises</string>
     <string name="tab_profile">Profile</string>
+    <string name="connection_slow_title">Slow or unstable connection</string>
+    <string name="connection_slow_message">We could not reach CalmEd reliably. Try again or watch a downloaded video.</string>
+    <string name="connection_waiting">Connecting is taking longer than usual. We are still trying.</string>
     <string name="offline_label">Offline</string>
     <string name="you_are_offline">You are offline</string>
     <string name="offline_description">Only videos already downloaded to this device are available.</string>
@@ -74,6 +77,9 @@
     <string name="edit_condition_info">Edit Condition Info</string>
     <string name="profile_error">We couldn’t load your profile details.</string>
     <string name="error_prefix">Error: %1$s</string>
+    <string name="video_connection_lost">Internet connection lost</string>
+    <string name="video_reconnecting">Reconnecting…</string>
+    <string name="video_connection_failed">Video connection interrupted</string>
     <string name="retry">Retry</string>
     <string name="loading">Loading...</string>
     <string name="edit_profile">Edit profile</string>
@@ -268,7 +274,8 @@
     <string name="session_delete_account_failed">Failed to delete the account. Please try again.</string>
     <string name="exercises_load_failed">Failed to load exercises.</string>
     <string name="home_load_failed">Failed to load home.</string>
-    <string name="notifications_disabled_warning">Notifications are disabled. You will not receive exercise reminders until notifications are enabled.</string>
+    <string name="notifications_disabled_warning">Notifications are off. You will not receive exercise reminders. Allow notifications in Settings to resume reminders at your saved times.</string>
+    <string name="keep_reminders_off">Keep reminders off</string>
     <string name="open_notification_settings">Open Settings</string>
     <string name="purchase_linked_to_other_account">This purchase is already linked to another CalmEd account.</string>
 

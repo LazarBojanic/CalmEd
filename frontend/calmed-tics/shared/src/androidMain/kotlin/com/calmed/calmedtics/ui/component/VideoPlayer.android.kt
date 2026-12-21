@@ -1,11 +1,15 @@
 package com.calmed.calmedtics.ui.component
 
 import android.content.pm.ActivityInfo
+import android.content.pm.ApplicationInfo
+import android.os.Build
+import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.OptIn
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -29,6 +33,8 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.ui.PlayerView
 import com.calmed.calmedtics.cast.AndroidCastController
 import com.calmed.calmedtics.cast.CastLocalState
@@ -63,7 +69,9 @@ actual fun VideoPlayer(
 	val activity = LocalActivity.current
 	val downloadManager: IVideoDownloadManager = koinInject()
 	val castController: AndroidCastController = koinInject()
-	val isCasting by castController.isCasting.collectAsStateWithLifecycle(LocalLifecycleOwner.current)
+	val remote by castController.player.collectAsStateWithLifecycle(LocalLifecycleOwner.current)
+	val sessionActive by castController.isCasting.collectAsStateWithLifecycle(LocalLifecycleOwner.current)
+	val isCasting = sessionActive && remote != null
 	val downloadStates by
 		downloadManager.states.collectAsStateWithLifecycle(LocalLifecycleOwner.current)
 	val currentOnIndexChanged by rememberUpdatedState(onIndexChanged)
@@ -79,6 +87,28 @@ actual fun VideoPlayer(
 			.enableSmartCache(true)
 			.applyExoConfig {
 				setHandleAudioBecomingNoisy(true)
+				// Debug only: API 37 emu64xa can fail after the Goldfish AVC codec starts.
+				if ((context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0 &&
+					Build.VERSION.SDK_INT == 37 && Build.DEVICE == "emu64xa"
+				) {
+					val selector = MediaCodecSelector { mime, secure, tunneled ->
+						val codecs = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneled)
+						if (mime == MimeTypes.VIDEO_H264 && !secure && !tunneled) {
+							val ranked = codecs.sortedBy { codec ->
+								when {
+									codec.name == "c2.goldfish.h264.decoder" -> 2
+									codec.softwareOnly -> 0
+									else -> 1
+								}
+							}
+							Log.d("CalmEdCodec", "AVC candidates: " + ranked.joinToString { it.name })
+							ranked
+						} else {
+							codecs
+						}
+					}
+					setRenderersFactory(DefaultRenderersFactory(context).setMediaCodecSelector(selector))
+				}
 			}
 			.build()
 	}
@@ -89,7 +119,7 @@ actual fun VideoPlayer(
 
 	LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
 		muxPlayer.pause()
-		castController.remotePlayer.pause()
+		castController.pauseRemote()
 	}
 
 	val windowInfo = LocalWindowInfo.current
@@ -165,21 +195,24 @@ actual fun VideoPlayer(
 		}
 	}
 
-	val castMediaItems = remember(items, quality) {
+	LaunchedEffect(castController) { castController.startIfSupported() }
+
+	val castMediaItems = remember(items, quality, remote) {
+		if (remote == null) return@remember emptyList<MediaItem>()
 		items.map { item -> item.toMuxMediaItem(quality, forCast = true) }
 	}
 
 	LaunchedEffect(muxPlayer, mediaItems) {
 		if (mediaItems.isEmpty()) return@LaunchedEffect
 
-		val resuming = muxPlayer.mediaItemCount > 0 &&
-			muxPlayer.playbackState != Player.STATE_IDLE
+		val resuming = muxPlayer.mediaItemCount > 0
+		val shouldPlay = if (resuming) muxPlayer.playWhenReady else autoPlay
 		val index = if (resuming) muxPlayer.currentMediaItemIndex else latestStartIndex
 		val position = if (resuming) muxPlayer.currentPosition else 0L
 
 		muxPlayer.setMediaItems(mediaItems, index.coerceIn(0, mediaItems.lastIndex), position)
 		muxPlayer.prepare()
-		muxPlayer.playWhenReady = autoPlay
+		muxPlayer.playWhenReady = shouldPlay && !isCasting
 	}
 
 	LaunchedEffect(muxPlayer, muted) {
@@ -220,9 +253,13 @@ actual fun VideoPlayer(
 		}
 	}
 
-	val activePlayer: Player = if (isCasting) castController.remotePlayer else muxPlayer
+	val activePlayer: Player = if (isCasting) remote ?: muxPlayer else muxPlayer
 
-	DisposableEffect(activePlayer, currentOnIndexChanged) {
+	val stream = items.getOrNull(startIndex)?.playbackId
+	val streaming = !isCasting && stream != null && stream !in downloadedPlaybackIds
+	val recovery = remember(activePlayer, stream, startIndex, streaming) { StreamRecovery() }
+
+	DisposableEffect(activePlayer, recovery) {
 		val listener = object : Player.Listener {
 			override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
 				currentOnIndexChanged(activePlayer.currentMediaItemIndex)
@@ -233,6 +270,13 @@ actual fun VideoPlayer(
 			}
 
 			override fun onPlayerError(error: PlaybackException) {
+				if (streaming && error.isStreamConnectionFailure() &&
+					activePlayer.currentMediaItemIndex == startIndex
+				) {
+					recovery.failed()
+					return
+				}
+				recovery.reset()
 				val isNetworkError = error.errorCode ==
 					PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
 					error.errorCode ==
@@ -247,41 +291,46 @@ actual fun VideoPlayer(
 		onDispose { activePlayer.removeListener(listener) }
 	}
 
-	AndroidView(
-		factory = { ctx ->
-			PlayerView(ctx).apply {
-				layoutParams = FrameLayout.LayoutParams(
-					ViewGroup.LayoutParams.MATCH_PARENT,
-					ViewGroup.LayoutParams.MATCH_PARENT
-				)
-				setBackgroundColor(android.graphics.Color.BLACK)
-				setShutterBackgroundColor(android.graphics.Color.BLACK)
-				useController = true
-				controllerAutoShow = true
-				controllerShowTimeoutMs = 3000
-				controllerHideOnTouch = true
-				setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-				setControllerVisibilityListener(
-					PlayerView.ControllerVisibilityListener { visibility ->
-						currentOnControlsVisibilityChanged(visibility == View.VISIBLE)
+	Box(modifier) {
+		AndroidView(
+			factory = { ctx ->
+				PlayerView(ctx).apply {
+					layoutParams = FrameLayout.LayoutParams(
+						ViewGroup.LayoutParams.MATCH_PARENT,
+						ViewGroup.LayoutParams.MATCH_PARENT
+					)
+					setBackgroundColor(android.graphics.Color.BLACK)
+					setShutterBackgroundColor(android.graphics.Color.BLACK)
+					useController = true
+					controllerAutoShow = true
+					controllerShowTimeoutMs = 3000
+					controllerHideOnTouch = true
+					setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+					setControllerVisibilityListener(
+						PlayerView.ControllerVisibilityListener { visibility ->
+							currentOnControlsVisibilityChanged(visibility == View.VISIBLE)
+						}
+					)
+					if (allowFullscreen) {
+						setFullscreenButtonClickListener { shouldBeFullscreen ->
+							currentOnFullscreenToggle(shouldBeFullscreen)
+						}
+					} else {
+						setFullscreenButtonClickListener(null)
 					}
-				)
-				if (allowFullscreen) {
-					setFullscreenButtonClickListener { shouldBeFullscreen ->
-						currentOnFullscreenToggle(shouldBeFullscreen)
-					}
-				} else {
-					setFullscreenButtonClickListener(null)
+					player = activePlayer
 				}
-				player = activePlayer
-			}
-		},
-		update = { view ->
-			view.player = activePlayer
-			view.setFullscreenButtonState(isFullscreen)
-		},
-		modifier = modifier,
-	)
+			},
+			update = { view ->
+				view.player = activePlayer
+				view.setFullscreenButtonState(isFullscreen)
+			},
+			modifier = Modifier.matchParentSize(),
+		)
+		if (streaming) {
+			StreamConnectionNotice(muxPlayer, startIndex, recovery)
+		}
+	}
 }
 
 private fun VideoItem.toMuxMediaItem(
@@ -312,3 +361,5 @@ private fun VideoQuality.toPlaybackResolution(): PlaybackResolution = when (this
 	VideoQuality.R720 -> PlaybackResolution.HD_720
 	VideoQuality.R1080 -> PlaybackResolution.FHD_1080
 }
+
+internal actual val playerHandlesNetworkLoss: Boolean = true

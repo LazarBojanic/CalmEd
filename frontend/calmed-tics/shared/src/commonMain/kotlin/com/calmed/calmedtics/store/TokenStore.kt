@@ -13,12 +13,28 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.NonCancellable
 
-class TokenStore(private val storage: RefreshTokenStorage) : ITokenStore {
+import com.calmed.calmedtics.reminders.ReminderSession
+import com.calmed.calmedtics.util.accessTokenSubject
+
+class TokenStore(
+    private val storage: RefreshTokenStorage,
+    private val reminders: ReminderSession? = null
+) : ITokenStore {
 
 	private val log = AppLog(LogTags.AUTH)
 	private val mutex = Mutex()
 	private val state = MutableStateFlow<TokenDto?>(null)
 	private var loaded = false
+
+	// Do not let notification errors prevent token revocation or persistence.
+	private suspend fun syncReminders(block: ReminderSession.() -> Unit) {
+		val session = reminders ?: return
+		withContext(NonCancellable + Dispatchers.Main.immediate) {
+			runCatching { session.block() }.onFailure {
+				log.warn("Reminder session synchronization failed", it)
+			}
+		}
+	}
 
 	override val token: StateFlow<TokenDto?> = state.asStateFlow()
 
@@ -36,12 +52,16 @@ class TokenStore(private val storage: RefreshTokenStorage) : ITokenStore {
 				withContext(Dispatchers.IO) { storage.write(refresh) }
 			}
 			state.value = TokenDto(access = tokenDto.access, refresh = refresh)
+			syncReminders {
+				signedIn(accessTokenSubject(tokenDto.access).takeUnless { refresh.isNullOrBlank() })
+			}
 			loaded = true
 		}
 	}
 
 	override suspend fun clear() {
 		mutex.withLock {
+			syncReminders { signedOut() }
 			withContext(Dispatchers.IO) { storage.clear() }
 			state.value = null
 			loaded = true
@@ -69,6 +89,7 @@ class TokenStore(private val storage: RefreshTokenStorage) : ITokenStore {
 			withContext(NonCancellable) {
 
 				if (replacement == null) {
+					syncReminders { signedOut() }
 
 					withContext(Dispatchers.IO) {
 						storage.clear()
@@ -93,6 +114,10 @@ class TokenStore(private val storage: RefreshTokenStorage) : ITokenStore {
 						access = replacement.access,
 						refresh = refresh
 					)
+					val id = accessTokenSubject(replacement.access)
+					if (current.access.isNullOrBlank() || id != accessTokenSubject(current.access)) {
+						syncReminders { signedIn(id.takeUnless { refresh.isNullOrBlank() }) }
+					}
 				}
 
 				loaded = true
@@ -110,6 +135,7 @@ class TokenStore(private val storage: RefreshTokenStorage) : ITokenStore {
 					.onFailure { log.error("Failed to read refresh token storage", it) }
 					.getOrNull()
 			}
+			syncReminders { startup(!refresh.isNullOrBlank()) }
 			state.value = refresh?.let { TokenDto(access = null, refresh = it) }
 			loaded = true
 		}

@@ -57,6 +57,9 @@ kotlin{
 				implementation(libs.sqliteBundled)
 			}
 		}
+		commonTest.dependencies {
+			implementation(kotlin("test"))
+		}
 		commonMain.dependencies {
 			implementation(libs.composeRuntime)
 			implementation(libs.composeFoundation)

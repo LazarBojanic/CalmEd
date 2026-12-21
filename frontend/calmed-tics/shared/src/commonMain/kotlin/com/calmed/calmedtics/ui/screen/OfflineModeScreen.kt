@@ -50,6 +50,10 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import calmedtics.shared.generated.resources.Res
+import calmedtics.shared.generated.resources.connection_waiting
+import calmedtics.shared.generated.resources.connection_slow_title
+import kotlinx.coroutines.delay
+import calmedtics.shared.generated.resources.connection_slow_message
 import calmedtics.shared.generated.resources.cancel
 import calmedtics.shared.generated.resources.delete
 import calmedtics.shared.generated.resources.delete_confirm_message
@@ -103,16 +107,27 @@ fun OfflineModeScreen(
 	var pendingDelete by remember { mutableStateOf<ProgramExerciseDto?>(null) }
 
 	val isServiceUnavailable = reason == OfflineReason.ServiceUnavailable
-	val cardTitle = if (isServiceUnavailable) {
-		stringResource(Res.string.service_unavailable_title)
-	} else {
-		stringResource(Res.string.offline_label)
+	var waiting by remember(checking) { mutableStateOf(false) }
+	LaunchedEffect(checking) {
+		if (checking) {
+			delay(4_000L)
+			waiting = true
+		}
 	}
-	val cardDescription = if (isServiceUnavailable) {
-		stringResource(Res.string.service_unavailable_message)
-	} else {
-		stringResource(Res.string.offline_description)
-	}
+	val cardTitle = stringResource(when {
+		waiting -> Res.string.connection_slow_title
+		checking -> Res.string.checking_connection
+		reason == OfflineReason.SlowConnection -> Res.string.connection_slow_title
+		isServiceUnavailable -> Res.string.service_unavailable_title
+		else -> Res.string.offline_label
+	})
+	val cardDescription = stringResource(when {
+		waiting -> Res.string.connection_waiting
+		checking -> Res.string.offline_description
+		reason == OfflineReason.SlowConnection -> Res.string.connection_slow_message
+		isServiceUnavailable -> Res.string.service_unavailable_message
+		else -> Res.string.offline_description
+	})
 	val actionLabel = when {
 		checking -> stringResource(Res.string.checking_connection)
 		isServiceUnavailable -> stringResource(Res.string.retry)
@@ -136,7 +151,7 @@ fun OfflineModeScreen(
 			),
 			verticalArrangement = Arrangement.spacedBy(18.dp),
 		) {
-			if (!isServiceUnavailable) {
+			if (!checking && (reason == OfflineReason.NoInternet || reason == OfflineReason.UserSelected)) {
 				item {
 					Text(
 						text = stringResource(Res.string.you_are_offline),
@@ -174,7 +189,7 @@ fun OfflineModeScreen(
 							contentAlignment = Alignment.Center,
 						) {
 							Icon(
-								imageVector = if (isServiceUnavailable) {
+								imageVector = if (isServiceUnavailable || reason == OfflineReason.SlowConnection) {
 									Icons.Default.ErrorOutline
 								} else {
 									Icons.Default.CloudOff

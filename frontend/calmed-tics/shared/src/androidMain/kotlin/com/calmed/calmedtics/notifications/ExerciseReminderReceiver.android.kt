@@ -3,41 +3,23 @@ package com.calmed.calmedtics.notifications
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import com.calmed.calmedtics.logging.AppLog
-import com.calmed.calmedtics.logging.LogTags
-
-private val log = AppLog(LogTags.REMINDERS)
 
 class ExerciseReminderReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
+        // Reject legacy alarms without an owner and stale deliveries after account changes.
+        val owner = intent.getStringExtra("reminder_owner")?.takeIf { it.isNotBlank() } ?: return
         val id = intent.getIntExtra("id", -1)
-        val title = intent.getStringExtra("title") ?: context.getString(com.calmed.calmedtics.shared.R.string.reminder_default_title)
-        val text = intent.getStringExtra("text") ?: context.getString(com.calmed.calmedtics.shared.R.string.reminder_default_body)
-        log.debug("Receiver fired id=$id title=$title")
-        val notificationId = id.takeIf { it != -1 } ?: 2001
-
-        val hour = intent.getIntExtra("hour", -1)
-        val minute = intent.getIntExtra("minute", -1)
-
-
-        NotificationHelper.showNotification(
-            context = context,
-            notificationId = notificationId,
-            title = title,
-            text = text
-        )
-
-
-        if (hour != -1 && minute != -1) {
-            ReminderScheduler.scheduleReminder(
-                context = context,
-                hour = hour,
-                minute = minute,
-                notificationId = notificationId,
-                title = title,
-                text = text
-            )
+        if (id !in listOf(4001, 4002, 4101, 4102)) return
+        withReminderOwner(context, owner) { active, _ ->
+            val title = intent.getStringExtra("title") ?: return@withReminderOwner
+            val text = intent.getStringExtra("text") ?: return@withReminderOwner
+            NotificationHelper.showNotification(context, id, title, text)
+            val hour = intent.getIntExtra("hour", -1)
+            val minute = intent.getIntExtra("minute", -1)
+            if (id in 4001..4002 && hour in 0..23 && minute in 0..59) {
+                ReminderScheduler.scheduleReminder(context, active, hour, minute, id, title, text)
+            }
         }
     }
 }

@@ -22,6 +22,7 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
+import io.ktor.http.encodedPath
 import io.ktor.http.takeFrom
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.util.AttributeKey
@@ -47,6 +48,8 @@ private val RefreshTokenPlugin = createClientPlugin(
 ) {
 
 	on(Send) { request ->
+
+		if (request.url.encodedPath == "/ping") return@on proceed(request)
 
 		val expectedUserId = request.attributes.getOrNull(
 			ExpectedAuthenticatedUserId

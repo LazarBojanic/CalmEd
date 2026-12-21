@@ -40,3 +40,5 @@ expect fun VideoPlayer(
 	onIsPlayingChanged: (Boolean) -> Unit = {},
 	onPlaybackError: (VideoPlaybackError) -> Unit = {},
 )
+
+internal expect val playerHandlesNetworkLoss: Boolean

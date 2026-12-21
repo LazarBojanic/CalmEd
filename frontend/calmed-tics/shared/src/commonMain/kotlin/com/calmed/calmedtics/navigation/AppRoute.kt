@@ -8,6 +8,8 @@ import kotlinx.serialization.Serializable
 enum class OfflineReason {
 	NoInternet,
 	ServiceUnavailable,
+	SlowConnection,
+	UserSelected,
 }
 
 @Serializable

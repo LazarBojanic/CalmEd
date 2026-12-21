@@ -13,4 +13,7 @@ enum class NetworkType {
 interface ConnectivityMonitor {
 	val network: StateFlow<NetworkType>
 	suspend fun awaitCurrent(): NetworkType
+
+	// Platforms may reconcile missed callbacks while the application is visible.
+	suspend fun reconcileWhileVisible() {}
 }
