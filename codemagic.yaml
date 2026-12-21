@@ -37,6 +37,32 @@ workflows:
     scripts:
       - name: "debug-script"
         script: "cd $CM_BUILD_DIR/frontend/calmed-tics && chmod +x ./gradlew && ARCHS=arm64 && SDK_NAME=iphoneos && CONFIGURATION=Release && ./gradlew :shared:compileKotlinIosArm64 --stacktrace --info --console=plain"
+  ios-check-unsigned:
+    name: iOS Release Check - No Signing
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: "27.0"
+      java: 21
+    scripts:
+      - name: Compile and link CalmEd for iPhone without signing
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          cd "$CM_BUILD_DIR/frontend/calmed-tics"
+          chmod +x ./gradlew
+          cd iosApp
+          xcodebuild build \
+            -workspace iosApp.xcworkspace \
+            -scheme iosApp \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            2>&1 | tee "$CM_BUILD_DIR/ios-check.log"
+    artifacts:
+      - ios-check.log
   ios-build:
     name: ios-build
     max_build_duration: 120
