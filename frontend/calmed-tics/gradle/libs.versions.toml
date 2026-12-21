@@ -39,7 +39,7 @@ composeHotReload = "1.2.0"
 
 ksp = "2.3.12"
 koin = "4.2.2"
-koinPlugin = "1.2.1"
+koinPlugin = "1.2.4"
 
 room = "2.8.5"
 sqlite = "2.7.1"
