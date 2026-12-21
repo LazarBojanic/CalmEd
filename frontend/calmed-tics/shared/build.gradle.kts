@@ -50,7 +50,7 @@ kotlin{
 		schemaDirectory("$projectDir/schemas")
 	}
 	sourceSets {
-		val androidDeviceTest by getting {
+		getByName("androidDeviceTest") {
 			dependencies {
 				implementation(libs.roomDeviceTestRunner)
 				implementation(libs.roomDeviceTestJunit)
@@ -167,4 +167,3 @@ buildConfig{
 	buildConfigField("appleCallbackURI", local.getProperty("APPLE_CALLBACK_URI") ?: "")
 	buildConfigField("notificationDebug", (local.getProperty("NOTIFICATION_DEBUG") ?: "false").toBoolean())
 }
-

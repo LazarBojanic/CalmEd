@@ -4,7 +4,7 @@ workflows:
     max_build_duration: 30
     instance_type: mac_mini_m2
     environment:
-      xcode: 26.4
+      xcode: 27.0
       java: 21
     scripts:
       - name: "Resolve Swift packages and print Package.resolved"
@@ -32,7 +32,7 @@ workflows:
     max_build_duration: 120
     instance_type: mac_mini_m2
     environment:
-      xcode: 26.4
+      xcode: 27.0
       java: 21
     scripts:
       - name: "debug-script"
@@ -44,7 +44,7 @@ workflows:
     integrations:
       app_store_connect: CodemagicAPI
     environment:
-      xcode: 26.4
+      xcode: 27.0
       java: 21
       vars:
         APP_STORE_APPLE_ID: 6803588201
