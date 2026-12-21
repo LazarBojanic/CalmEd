@@ -56,7 +56,7 @@ class IosReminderManager(
 
     override fun openNotificationSettings() {
         val url = NSURL.URLWithString(UIApplicationOpenSettingsURLString) ?: return
-        UIApplication.sharedApplication.openURL(url, options = emptyMap(), completionHandler = null)
+        UIApplication.sharedApplication.openURL(url, options = emptyMap<Any?, Any>(), completionHandler = null)
     }
 
     private fun scheduleAuthorized(owner: String) {
