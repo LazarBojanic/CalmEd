@@ -194,7 +194,7 @@ final class MuxPlayerViewController: UIViewController {
             self.playerViewController.player?.play()
 
             if let resumeTime, resumeTime.isNumeric, resumeTime.seconds > 0 {
-                self.playerViewController.player?.seek(to: resumeTime)
+                await self.playerViewController.player?.seek(to: resumeTime)
             }
 
             self.observeEnd()
